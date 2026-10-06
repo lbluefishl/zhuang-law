@@ -6,7 +6,7 @@
 <nav class="site-nav">
   <a href="gallery.html" data-i18n="nav.gallery">River</a>
   <a href="timeline.html" aria-current="page" data-i18n="nav.timeline">Current</a>
-  <a href="board.html" data-i18n="nav.board">Well</a>
+  <a href="board.html" id="nav-board-link" hidden data-i18n="nav.board">Well</a>
   <a href="reel.html" data-i18n="nav.reel">Stream</a>
   <span class="spacer"></span>
   <a href="cats.html" class="nav-secondary" data-i18n="nav.cats">Fiyero &amp; Satine</a>
@@ -31,12 +31,14 @@
   import { requireAuth, initSignOutButtons } from './js/auth-guard.js';
   import { ageLabel } from './js/age.js';
   import { fetchAllRows } from './js/fetch-all.js';
+  import { applyAdminNavVisibility } from './js/nav-admin.js';
   import { applyStoredLanguage, syncLanguageFromProfile, t } from './js/i18n.js';
 
   const session = await requireAuth();
   initSignOutButtons();
   await syncLanguageFromProfile(supabaseClient, session.user.id);
   const dict = await applyStoredLanguage();
+  applyAdminNavVisibility(supabaseClient, session.user.id);
 
   document.getElementById('tl-prev').setAttribute('aria-label', t(dict, 'timeline.nav_prev'));
   document.getElementById('tl-next').setAttribute('aria-label', t(dict, 'timeline.nav_next'));

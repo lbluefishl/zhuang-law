@@ -7,7 +7,7 @@
 <nav class="site-nav">
   <a href="gallery.html" data-i18n="nav.gallery">River</a>
   <a href="timeline.html" data-i18n="nav.timeline">Current</a>
-  <a href="board.html" data-i18n="nav.board">Well</a>
+  <a href="board.html" id="nav-board-link" hidden data-i18n="nav.board">Well</a>
   <a href="reel.html" data-i18n="nav.reel">Stream</a>
   <span class="spacer"></span>
   <a href="cats.html" class="nav-secondary" data-i18n="nav.cats">Fiyero &amp; Satine</a>
@@ -27,6 +27,7 @@
   import { requireAuth, initSignOutButtons } from './js/auth-guard.js';
   import { loadAllComments, softDeleteComment } from './js/comments.js';
   import { createAvatarElement } from './js/avatar.js';
+  import { setBoardNavVisible } from './js/nav-admin.js';
   import { applyStoredLanguage, syncLanguageFromProfile, t } from './js/i18n.js';
 
   const LAST_SEEN_KEY = 'admin_comments_last_seen';
@@ -51,6 +52,7 @@
     window.location.href = 'gallery.html';
     throw new Error('Not an admin — redirected.');
   }
+  setBoardNavVisible(true); // only admins ever reach this point
 
   // First-ever visit: nothing is flagged "new" (there's no real baseline
   // yet to compare against) — only comments posted after this visit will

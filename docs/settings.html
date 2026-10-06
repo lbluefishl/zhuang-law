@@ -6,7 +6,7 @@
 <nav class="site-nav">
   <a href="gallery.html" data-i18n="nav.gallery">River</a>
   <a href="timeline.html" data-i18n="nav.timeline">Current</a>
-  <a href="board.html" data-i18n="nav.board">Well</a>
+  <a href="board.html" id="nav-board-link" hidden data-i18n="nav.board">Well</a>
   <a href="reel.html" data-i18n="nav.reel">Stream</a>
   <span class="spacer"></span>
   <a href="cats.html" class="nav-secondary" data-i18n="nav.cats">Fiyero &amp; Satine</a>
@@ -102,6 +102,7 @@
   import { loadProfile, updateProfile, changePin, deleteAllMyComments, deleteMyAccount, loadImageFile, AVATAR_SIZE } from './js/settings.js';
   import { createAvatarElement } from './js/avatar.js';
   import { openAvatarCropper } from './js/avatar-crop.js';
+  import { setBoardNavVisible } from './js/nav-admin.js';
   import { setStoredLanguage, loadDictionary, applyTranslations, applyStoredLanguage, syncLanguageFromProfile, t } from './js/i18n.js';
 
   const session = await requireAuth();
@@ -134,8 +135,10 @@
   document.getElementById('language').value = profile.preferred_language;
   renderAvatarPreview(profile.display_name, profile.avatar_data_url);
   // loadProfile already selects '*', so is_admin is here for free — no
-  // second query needed just to decide whether to show this link.
+  // second query needed just to decide whether to show this link (or the
+  // nav's Well link below).
   document.getElementById('admin-section').hidden = !profile.is_admin;
+  setBoardNavVisible(profile.is_admin);
 
   document.getElementById('avatar-input').addEventListener('change', async (e) => {
     const file = e.target.files[0];

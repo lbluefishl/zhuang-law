@@ -10,7 +10,7 @@
 <nav class="site-nav">
   <a href="gallery.html" data-i18n="nav.gallery">River</a>
   <a href="timeline.html" data-i18n="nav.timeline">Current</a>
-  <a href="board.html" aria-current="page" data-i18n="nav.board">Well</a>
+  <a href="board.html" id="nav-board-link" aria-current="page" hidden data-i18n="nav.board">Well</a>
   <a href="reel.html" data-i18n="nav.reel">Stream</a>
   <span class="spacer"></span>
   <a href="cats.html" class="nav-secondary" data-i18n="nav.cats">Fiyero &amp; Satine</a>
@@ -71,6 +71,7 @@
     FONTS, COLORS, BORDERS, DECORATIONS, MAX_MESSAGE_LENGTH,
     loadBoard, loadMessages, upsertMyMessage, deleteMyMessage,
   } from './js/board.js';
+  import { applyAdminNavVisibility } from './js/nav-admin.js';
   import { applyStoredLanguage, syncLanguageFromProfile, t } from './js/i18n.js';
 
   const BOARD_SLUG = 'ashley-birthday-2026';
@@ -78,6 +79,7 @@
   const session = await requireAuth();
   initSignOutButtons();
   const myId = session.user.id;
+  applyAdminNavVisibility(supabaseClient, myId);
   await syncLanguageFromProfile(supabaseClient, session.user.id);
   const dict = await applyStoredLanguage();
 

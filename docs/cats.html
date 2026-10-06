@@ -6,7 +6,7 @@
 <nav class="site-nav">
   <a href="gallery.html" data-i18n="nav.gallery">River</a>
   <a href="timeline.html" data-i18n="nav.timeline">Current</a>
-  <a href="board.html" data-i18n="nav.board">Well</a>
+  <a href="board.html" id="nav-board-link" hidden data-i18n="nav.board">Well</a>
   <a href="reel.html" data-i18n="nav.reel">Stream</a>
   <span class="spacer"></span>
   <a href="cats.html" aria-current="page" class="nav-secondary" data-i18n="nav.cats">Fiyero &amp; Satine</a>
@@ -23,10 +23,12 @@
 <script type="module">
   import { supabaseClient } from './js/supabase-client.js';
   import { requireAuth, initSignOutButtons } from './js/auth-guard.js';
+  import { applyAdminNavVisibility } from './js/nav-admin.js';
   import { applyStoredLanguage, syncLanguageFromProfile } from './js/i18n.js';
 
   const session = await requireAuth();
   initSignOutButtons();
+  applyAdminNavVisibility(supabaseClient, session.user.id);
   await syncLanguageFromProfile(supabaseClient, session.user.id);
   await applyStoredLanguage();
 </script>

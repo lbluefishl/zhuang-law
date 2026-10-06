@@ -83,6 +83,14 @@ img, video {
   background: var(--border);
 }
 
+/* .site-nav a above sets display:flex unconditionally, which would
+   otherwise override the plain [hidden] attribute's own display:none --
+   author styles win over the browser's default hidden behavior regardless
+   of selector specificity. Needed for #nav-board-link (see nav-admin.js). */
+.site-nav a[hidden] {
+  display: none;
+}
+
 .site-nav .spacer { flex: 1; }
 
 /* Settings + Sign out are account-management actions, not the main features

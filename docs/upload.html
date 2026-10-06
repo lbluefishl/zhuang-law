@@ -7,7 +7,7 @@
 <nav class="site-nav">
   <a href="gallery.html" data-i18n="nav.gallery">River</a>
   <a href="timeline.html" data-i18n="nav.timeline">Current</a>
-  <a href="board.html" data-i18n="nav.board">Well</a>
+  <a href="board.html" id="nav-board-link" hidden data-i18n="nav.board">Well</a>
   <a href="reel.html" data-i18n="nav.reel">Stream</a>
   <span class="spacer"></span>
   <a href="cats.html" class="nav-secondary" data-i18n="nav.cats">Fiyero &amp; Satine</a>
@@ -30,6 +30,7 @@
   import { supabaseClient } from './js/supabase-client.js';
   import { requireAuth, initSignOutButtons } from './js/auth-guard.js';
   import { prepareUpload } from './js/upload-media.js';
+  import { setBoardNavVisible } from './js/nav-admin.js';
   import { applyStoredLanguage, syncLanguageFromProfile, getStoredLanguage, t } from './js/i18n.js';
 
   const session = await requireAuth();
@@ -48,6 +49,7 @@
     window.location.href = 'gallery.html';
     throw new Error('Not an admin — redirected.');
   }
+  setBoardNavVisible(true); // only admins ever reach this point
 
   // Every collection is a valid upload destination, not just "baby" -- e.g.
   // "cats" already exists as a row (family-site-spec.md: the collections

@@ -7,7 +7,7 @@
 <nav class="site-nav">
   <a href="gallery.html" data-i18n="nav.gallery">River</a>
   <a href="timeline.html" data-i18n="nav.timeline">Current</a>
-  <a href="board.html" data-i18n="nav.board">Well</a>
+  <a href="board.html" id="nav-board-link" hidden data-i18n="nav.board">Well</a>
   <a href="reel.html" data-i18n="nav.reel">Stream</a>
   <span class="spacer"></span>
   <a href="cats.html" class="nav-secondary" data-i18n="nav.cats">Fiyero &amp; Satine</a>
@@ -69,6 +69,7 @@
   import { createActionBar } from './js/action-bar.js';
   import { createCommentThread } from './js/comment-thread.js';
   import { loadOrderedItems } from './js/media-nav.js';
+  import { setBoardNavVisible } from './js/nav-admin.js';
   import { applyStoredLanguage, syncLanguageFromProfile, t } from './js/i18n.js';
 
   // href + an English-fallback textContent are already set — see the plain
@@ -95,6 +96,7 @@
   // the admin comments dashboard.
   const { data: myProfile } = await supabaseClient.from('profiles').select('is_admin').eq('id', myId).single();
   const isAdmin = !!myProfile?.is_admin;
+  setBoardNavVisible(isAdmin);
 
   const stage = document.getElementById('stage');
   const status = document.getElementById('status');
