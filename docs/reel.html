@@ -93,19 +93,29 @@
   // matching what people expect from this kind of feed.
   let muted = true;
 
-  // Build every slide's video immediately (synchronous, no network wait) so
-  // the feed is scrollable and playable right away — action bars (each one
-  // needs 3 DB queries) get attached afterward in parallel, not one slide at
-  // a time. A sequential await-per-slide loop here made a 25-video reel take
+  // Build every slide immediately (synchronous, no network wait) so the
+  // feed is scrollable right away — action bars (each one needs 3 DB
+  // queries) get attached afterward in parallel, not one slide at a time.
+  // A sequential await-per-slide loop here made a 25-video reel take
   // several seconds to even finish appearing, which defeats the point of a
   // feed that's supposed to feel instant.
+  //
+  // The video element itself, though, does NOT get a real `src` here --
+  // only `dataset.src`, assigned lazily by loadVideo() below. iOS Safari
+  // caps how many <video> elements can hold decoded media at once; giving
+  // every slide in a long reel a real src up front (the original
+  // approach) exceeded that cap, and the browser started evicting and
+  // re-fetching earlier ones to make room -- which is what "the first ~10
+  // are fine, then some take 20s or never load" actually was. Only a small
+  // window of slides near the current scroll position ever holds a real
+  // src at a time (see loadObserver below).
   for (const item of videos) {
     const slide = document.createElement('div');
     slide.className = 'reel-slide';
     slide.dataset.mediaId = item.id;
 
     const video = document.createElement('video');
-    video.src = `${R2_PUBLIC_URL}/${item.r2_key}`;
+    video.dataset.src = `${R2_PUBLIC_URL}/${item.r2_key}`;
     video.poster = `${R2_PUBLIC_URL}/${item.thumb_key}`;
     video.loop = true;
     video.playsInline = true;
@@ -119,12 +129,12 @@
     // sits on top of the video showing the same thumbnail, under our own
     // control instead of the browser's poster-hiding timing, and only comes
     // off once `playing` fires (i.e. a real frame is actually on screen).
+    // Also what reappears when unloadVideo() releases the video below.
     const poster = document.createElement('img');
     poster.className = 'reel-poster';
     poster.src = `${R2_PUBLIC_URL}/${item.thumb_key}`;
     poster.alt = '';
     slide.appendChild(poster);
-    video.addEventListener('playing', () => { poster.classList.add('reel-poster-hidden'); }, { once: true });
 
     const muteBadge = document.createElement('div');
     muteBadge.className = 'reel-mute-badge';
@@ -140,17 +150,55 @@
     feed.appendChild(slide);
   }
 
+  function loadVideo(slide) {
+    const video = slide.querySelector('video');
+    if (video.src) return; // already loaded
+    video.src = video.dataset.src;
+    slide.querySelector('.reel-poster').classList.remove('reel-poster-hidden');
+    video.addEventListener('playing', () => {
+      slide.querySelector('.reel-poster').classList.add('reel-poster-hidden');
+    }, { once: true });
+  }
+
+  function unloadVideo(slide) {
+    const video = slide.querySelector('video');
+    if (!video.src) return; // nothing loaded, nothing to release
+    video.pause();
+    video.removeAttribute('src');
+    video.load(); // actually releases the decode resources, not just the attribute
+  }
+
+  // Keeps a bounded window of slides "live" (holding a real src) around
+  // wherever the visitor currently is, instead of every slide in the whole
+  // reel at once -- see the comment on the build loop above for why.
+  // rootMargin extends the trigger zone well past the actual viewport in
+  // both directions, so a slide loads before it's about to be scrolled
+  // into view and only unloads once it's genuinely well out of the way.
+  const loadObserver = new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      if (entry.isIntersecting) loadVideo(entry.target);
+      else unloadVideo(entry.target);
+    }
+  }, { rootMargin: '200% 0px 200% 0px' });
+
   // Play the in-view video, pause everything else — wired up immediately,
   // not after the action bars finish loading.
-  const observer = new IntersectionObserver((entries) => {
+  const playObserver = new IntersectionObserver((entries) => {
     for (const entry of entries) {
       const video = entry.target.querySelector('video');
-      if (entry.isIntersecting) video.play().catch(() => {});
-      else video.pause();
+      if (entry.isIntersecting) {
+        if (!video.src) loadVideo(entry.target); // safety net for a fast jump past the load zone
+        video.play().catch(() => {});
+      } else {
+        video.pause();
+      }
     }
   }, { threshold: 0.6 });
 
-  document.querySelectorAll('.reel-slide').forEach((slide) => observer.observe(slide));
+  document.querySelectorAll('.reel-slide').forEach((slide) => {
+    loadObserver.observe(slide);
+    playObserver.observe(slide);
+  });
 
   // Now attach each slide's action bar, all in parallel rather than one at a
   // time — the feed above is already scrollable/playable while this runs.
@@ -169,7 +217,8 @@
       // media.html — just drop this one slide out of the feed rather than
       // navigating away from the rest of it.
       onDeleted: () => {
-        observer.unobserve(slide);
+        loadObserver.unobserve(slide);
+        playObserver.unobserve(slide);
         slide.querySelector('video')?.pause();
         slide.remove();
       },
