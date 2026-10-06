@@ -174,12 +174,17 @@
   // rootMargin extends the trigger zone well past the actual viewport in
   // both directions, so a slide loads before it's about to be scrolled
   // into view and only unloads once it's genuinely well out of the way.
+  // ~4 screens each direction (~9 slides live at once) -- bigger than the
+  // original ~2-screen margin trades a bit of the resource-ceiling
+  // headroom back for less chance of ever seeing a load delay during fast
+  // scrolling; revisit downward if long-reel load times start creeping
+  // back in.
   const loadObserver = new IntersectionObserver((entries) => {
     for (const entry of entries) {
       if (entry.isIntersecting) loadVideo(entry.target);
       else unloadVideo(entry.target);
     }
-  }, { rootMargin: '200% 0px 200% 0px' });
+  }, { rootMargin: '400% 0px 400% 0px' });
 
   // Play the in-view video, pause everything else — wired up immediately,
   // not after the action bars finish loading.
