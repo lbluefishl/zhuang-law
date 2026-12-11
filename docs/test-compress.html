@@ -16,11 +16,17 @@
   .test-stats { font-size: 0.9em; color: var(--text-muted); margin: 6px 0 0; }
   .test-stats strong { color: var(--text); }
   .test-shrink { color: var(--accent); font-weight: 600; }
+  .test-diag { font-size: 0.85em; color: var(--text-muted); border: 1px solid var(--border); border-radius: 8px; padding: 10px 14px; }
+  .test-diag summary { cursor: pointer; color: var(--text); font-weight: 600; }
+  .test-diag ul { margin: 8px 0 0; padding-left: 20px; }
+  .test-diag .yes { color: #2a7a3a; }
+  .test-diag .no { color: var(--accent); font-weight: 600; }
 </style>
 
 <main>
   <h1>Video compression test</h1>
   <p class="test-stats">Pick one or more videos (your camera roll, including ones already on the site) to run the new on-device compression locally and compare the result right here. Nothing is uploaded or saved — this page only tests the technique.</p>
+  <details class="test-diag" id="diag" open></details>
   <p id="status" class="loading-state"></p>
   <input type="file" id="file-input" accept="video/*" multiple>
   <div id="results"></div>
@@ -29,7 +35,7 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.0/dist/umd/supabase.js"></script>
 <script type="module">
   import { requireAuth } from './js/auth-guard.js';
-  import { compressVideo } from './js/upload-media.js';
+  import { compressVideo, compressVideoDiagnostics } from './js/upload-media.js';
   import { supabaseClient } from './js/supabase-client.js';
 
   const session = await requireAuth();
@@ -46,6 +52,24 @@
   const status = document.getElementById('status');
   const input = document.getElementById('file-input');
   const results = document.getElementById('results');
+
+  // Shown up front, always — compressVideo() itself just quietly falls
+  // back to null on any unsupported piece (by design, so a real upload
+  // never blocks on this), which otherwise gives no way to tell WHICH
+  // capability this particular phone/browser is missing.
+  const diag = compressVideoDiagnostics();
+  const diagEl = document.getElementById('diag');
+  const yesNo = (ok) => `<span class="${ok ? 'yes' : 'no'}">${ok ? 'yes' : 'no'}</span>`;
+  diagEl.innerHTML = `
+    <summary>Browser capability check — ${diag.pickedMimeType ? yesNo(true) + ' compression should work' : yesNo(false) + ' NOT supported here'}</summary>
+    <ul>
+      <li>MediaRecorder: ${yesNo(diag.hasMediaRecorder)}</li>
+      <li>canvas.captureStream: ${yesNo(diag.hasCanvasCaptureStream)}</li>
+      <li>video.captureStream: ${yesNo(diag.hasVideoCaptureStream)}</li>
+      ${diag.mimeTypeSupport.map((m) => `<li>${m.type}: ${yesNo(m.supported)}</li>`).join('')}
+      <li>Picked format: ${diag.pickedMimeType || '(none)'}</li>
+      <li>User agent: ${diag.userAgent}</li>
+    </ul>`;
 
   function formatMB(bytes) {
     return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;

@@ -240,16 +240,35 @@ const COMPRESS_SHORT_SIDE = 720;
 const COMPRESS_VIDEO_BITRATE = 2_500_000;
 const COMPRESS_AUDIO_BITRATE = 128_000;
 
+const COMPRESS_MIME_CANDIDATES = [
+  'video/mp4;codecs=avc1,mp4a.40.2',
+  'video/mp4;codecs=avc1',
+  'video/mp4',
+  'video/webm;codecs=vp9,opus',
+  'video/webm',
+];
+
 function pickCompressMimeType() {
   if (typeof MediaRecorder === 'undefined' || !MediaRecorder.isTypeSupported) return null;
-  const candidates = [
-    'video/mp4;codecs=avc1,mp4a.40.2',
-    'video/mp4;codecs=avc1',
-    'video/mp4',
-    'video/webm;codecs=vp9,opus',
-    'video/webm',
-  ];
-  return candidates.find((type) => MediaRecorder.isTypeSupported(type)) || null;
+  return COMPRESS_MIME_CANDIDATES.find((type) => MediaRecorder.isTypeSupported(type)) || null;
+}
+
+// Debugging aid for test-compress.html — compressVideo() itself just
+// resolves null on any failure (by design, so a real upload never blocks
+// on this), which gives no way to tell WHICH capability is actually
+// missing on a given phone/browser. This reports each piece separately.
+export function compressVideoDiagnostics() {
+  const hasMediaRecorder = typeof MediaRecorder !== 'undefined';
+  return {
+    userAgent: navigator.userAgent,
+    hasMediaRecorder,
+    hasCanvasCaptureStream: typeof HTMLCanvasElement !== 'undefined' && !!HTMLCanvasElement.prototype.captureStream,
+    hasVideoCaptureStream: typeof HTMLVideoElement !== 'undefined' && !!HTMLVideoElement.prototype.captureStream,
+    mimeTypeSupport: hasMediaRecorder && MediaRecorder.isTypeSupported
+      ? COMPRESS_MIME_CANDIDATES.map((type) => ({ type, supported: MediaRecorder.isTypeSupported(type) }))
+      : [],
+    pickedMimeType: pickCompressMimeType(),
+  };
 }
 
 // Keeps the short side at/under 720 (so a 1080x1920 phone video becomes
