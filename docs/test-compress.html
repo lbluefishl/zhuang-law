@@ -60,14 +60,12 @@
   const diag = compressVideoDiagnostics();
   const diagEl = document.getElementById('diag');
   const yesNo = (ok) => `<span class="${ok ? 'yes' : 'no'}">${ok ? 'yes' : 'no'}</span>`;
+  const looksSupported = diag.hasVideoEncoder && diag.hasVideoDecoder;
   diagEl.innerHTML = `
-    <summary>Browser capability check — ${diag.pickedMimeType ? yesNo(true) + ' compression should work' : yesNo(false) + ' NOT supported here'}</summary>
+    <summary>Browser capability check — ${looksSupported ? yesNo(true) + ' compression should work' : yesNo(false) + ' NOT supported here'}</summary>
     <ul>
-      <li>MediaRecorder: ${yesNo(diag.hasMediaRecorder)}</li>
-      <li>canvas.captureStream: ${yesNo(diag.hasCanvasCaptureStream)}</li>
-      <li>video.captureStream: ${yesNo(diag.hasVideoCaptureStream)}</li>
-      ${diag.mimeTypeSupport.map((m) => `<li>${m.type}: ${yesNo(m.supported)}</li>`).join('')}
-      <li>Picked format: ${diag.pickedMimeType || '(none)'}</li>
+      <li>VideoEncoder: ${yesNo(diag.hasVideoEncoder)}</li>
+      <li>VideoDecoder: ${yesNo(diag.hasVideoDecoder)}</li>
       <li>User agent: ${diag.userAgent}</li>
     </ul>`;
 
@@ -87,7 +85,7 @@
 
       const stats = document.createElement('p');
       stats.className = 'test-stats';
-      stats.textContent = `Original: ${formatMB(file.size)} — compressing… (this plays the whole clip in real time, so it takes about as long as the video itself)`;
+      stats.textContent = `Original: ${formatMB(file.size)} — compressing… 0%`;
       card.appendChild(stats);
 
       const row = document.createElement('div');
@@ -103,7 +101,9 @@
       results.prepend(card);
 
       const started = performance.now();
-      const compressed = await compressVideo(file);
+      const compressed = await compressVideo(file, (progress) => {
+        stats.textContent = `Original: ${formatMB(file.size)} — compressing… ${Math.round(progress * 100)}%`;
+      });
       const elapsedSeconds = (performance.now() - started) / 1000;
 
       if (!compressed) {

@@ -8,6 +8,9 @@
 // etc.) — "close enough, uploaded now" beats blocking the upload entirely.
 
 import * as exifr from 'https://cdn.jsdelivr.net/npm/exifr@7.1.3/dist/full.esm.mjs';
+import {
+  Input, Output, Conversion, ALL_FORMATS, BlobSource, BufferTarget, Mp4OutputFormat, Quality,
+} from 'https://cdn.jsdelivr.net/npm/mediabunny@1.66.7/dist/bundles/mediabunny.min.mjs';
 
 const THUMB_WIDTH = 480;
 
@@ -224,50 +227,35 @@ async function resolveDateTaken(file) {
 // multi-second stalls. Shrinking that before it ever leaves the phone is a
 // much bigger win than anything the feed's own preloading logic can do.
 //
-// Deliberately NOT WebCodecs: VideoEncoder has been on iOS since 16.4, but
-// AudioEncoder only landed in Safari 26 (late 2026) -- on every iPhone
-// older than that, a WebCodecs re-encode would silently produce video with
-// no sound. MediaRecorder's own audio encoding is a much older, separately
-// supported path (Safari has muxed real MP4 -- H.264 + AAC -- out of
-// MediaRecorder since ~14.5), so capturing playback through
-// <video>.captureStream() gets real audio on phones years older than
-// WebCodecs-with-sound would allow, at the cost of needing to play the
-// clip in real time to capture it (no faster-than-realtime shortcut here).
-// Never blocks an upload: any unsupported API, failed encoder construction,
-// or decode error just resolves null, and the caller uploads the original
-// file untouched -- same as today.
+// Built on mediabunny (https://mediabunny.dev), not a hand-rolled
+// <video>+<canvas>+MediaRecorder capture: Safari has never implemented
+// HTMLMediaElement.captureStream() on iOS (confirmed still true as of
+// iOS 26, open WebKit bug since 2024) -- there is no way to pull real
+// decoded audio out of a playing <video> element on an iPhone at all,
+// which ruled out that whole approach regardless of iOS version.
+// mediabunny re-encodes the video track through WebCodecs (VideoEncoder,
+// supported on iOS since 16.4) while copying the audio track's original
+// encoded bytes straight through -- no AudioEncoder/AudioDecoder
+// involved, so it doesn't hit WebCodecs' audio gap (Safari 26+ only)
+// either. Runs well under real-time too, since it's not tied to
+// playback speed the way a captureStream-based recording would be.
+// Never blocks an upload: any unsupported codec, decode error, or
+// timeout just resolves null, and the caller uploads the original file
+// untouched -- same as today.
 const COMPRESS_SHORT_SIDE = 720;
 const COMPRESS_VIDEO_BITRATE = 2_500_000;
-const COMPRESS_AUDIO_BITRATE = 128_000;
-
-const COMPRESS_MIME_CANDIDATES = [
-  'video/mp4;codecs=avc1,mp4a.40.2',
-  'video/mp4;codecs=avc1',
-  'video/mp4',
-  'video/webm;codecs=vp9,opus',
-  'video/webm',
-];
-
-function pickCompressMimeType() {
-  if (typeof MediaRecorder === 'undefined' || !MediaRecorder.isTypeSupported) return null;
-  return COMPRESS_MIME_CANDIDATES.find((type) => MediaRecorder.isTypeSupported(type)) || null;
-}
+const COMPRESS_TIMEOUT_MS = 120_000;
 
 // Debugging aid for test-compress.html — compressVideo() itself just
 // resolves null on any failure (by design, so a real upload never blocks
-// on this), which gives no way to tell WHICH capability is actually
-// missing on a given phone/browser. This reports each piece separately.
+// on this), which gives no way to tell WHY a given phone failed without
+// this. WebCodecs (VideoEncoder/VideoDecoder) is the one hard
+// requirement mediabunny's video transcode step depends on here.
 export function compressVideoDiagnostics() {
-  const hasMediaRecorder = typeof MediaRecorder !== 'undefined';
   return {
     userAgent: navigator.userAgent,
-    hasMediaRecorder,
-    hasCanvasCaptureStream: typeof HTMLCanvasElement !== 'undefined' && !!HTMLCanvasElement.prototype.captureStream,
-    hasVideoCaptureStream: typeof HTMLVideoElement !== 'undefined' && !!HTMLVideoElement.prototype.captureStream,
-    mimeTypeSupport: hasMediaRecorder && MediaRecorder.isTypeSupported
-      ? COMPRESS_MIME_CANDIDATES.map((type) => ({ type, supported: MediaRecorder.isTypeSupported(type) }))
-      : [],
-    pickedMimeType: pickCompressMimeType(),
+    hasVideoEncoder: typeof VideoEncoder !== 'undefined',
+    hasVideoDecoder: typeof VideoDecoder !== 'undefined',
   };
 }
 
@@ -283,116 +271,38 @@ function compressTargetSize(width, height) {
   };
 }
 
-export function compressVideo(file) {
-  return new Promise((resolve) => {
-    const mimeType = pickCompressMimeType();
-    if (!mimeType || !HTMLCanvasElement.prototype.captureStream) {
-      resolve(null);
-      return;
-    }
+export async function compressVideo(file, onProgress) {
+  try {
+    const input = new Input({ formats: ALL_FORMATS, source: new BlobSource(file) });
+    const videoTrack = await input.getPrimaryVideoTrack();
+    if (!videoTrack) return null; // no video track to re-encode -- let the caller upload the original
 
-    const video = document.createElement('video');
-    video.muted = true;
-    video.playsInline = true;
-    video.preload = 'auto';
-    // Same reasoning as makeVideoThumbnailAndMeta above: iOS only reliably
-    // decodes a <video> that's actually attached to the document.
-    video.style.cssText = 'position:absolute; width:1px; height:1px; opacity:0; pointer-events:none;';
-    document.body.appendChild(video);
+    const { width, height } = compressTargetSize(await videoTrack.getDisplayWidth(), await videoTrack.getDisplayHeight());
+    const output = new Output({ format: new Mp4OutputFormat(), target: new BufferTarget() });
 
-    const canvas = document.createElement('canvas');
-    canvas.style.cssText = video.style.cssText;
-    document.body.appendChild(canvas);
+    const conversion = await Conversion.init({
+      input,
+      output,
+      video: { width, height, fit: 'contain', quality: new Quality({ bitrate: COMPRESS_VIDEO_BITRATE }) },
+      // audio deliberately left unset -- mediabunny copies the original
+      // encoded audio untouched whenever the output container can hold
+      // it, which an MP4 container always can for the AAC/ALAC an iPhone
+      // actually records.
+    });
+    if (!conversion.isValid) return null;
+    if (onProgress) conversion.onProgress = onProgress;
 
-    let settled = false;
-    let drawing = false;
-    let timeoutId = null;
-
-    function cleanup() {
+    const timeoutId = setTimeout(() => conversion.cancel(), COMPRESS_TIMEOUT_MS);
+    try {
+      await conversion.execute();
+    } finally {
       clearTimeout(timeoutId);
-      drawing = false;
-      URL.revokeObjectURL(video.src);
-      video.remove();
-      canvas.remove();
-    }
-    function finish(result) {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      resolve(result);
     }
 
-    video.addEventListener('error', () => finish(null));
-    video.src = URL.createObjectURL(file);
-
-    video.addEventListener('loadedmetadata', () => {
-      const { width, height } = compressTargetSize(video.videoWidth, video.videoHeight);
-      canvas.width = width;
-      canvas.height = height;
-      const ctx = canvas.getContext('2d');
-
-      let sourceStream;
-      try {
-        sourceStream = video.captureStream();
-      } catch {
-        finish(null);
-        return;
-      }
-      const canvasStream = canvas.captureStream(30);
-      const combined = new MediaStream([...canvasStream.getVideoTracks(), ...sourceStream.getAudioTracks()]);
-
-      let recorder;
-      try {
-        recorder = new MediaRecorder(combined, {
-          mimeType,
-          videoBitsPerSecond: COMPRESS_VIDEO_BITRATE,
-          audioBitsPerSecond: COMPRESS_AUDIO_BITRATE,
-        });
-      } catch {
-        finish(null);
-        return;
-      }
-
-      const chunks = [];
-      recorder.addEventListener('dataavailable', (event) => {
-        if (event.data.size > 0) chunks.push(event.data);
-      });
-      recorder.addEventListener('error', () => finish(null));
-      recorder.addEventListener('stop', () => {
-        finish(chunks.length ? new Blob(chunks, { type: mimeType.split(';')[0] }) : null);
-      });
-
-      function drawFrame() {
-        if (!drawing) return;
-        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-        requestAnimationFrame(drawFrame);
-      }
-
-      video.addEventListener('ended', () => {
-        // A short delay lets the last couple of drawn frames actually reach
-        // the recorder before stopping it, instead of cutting the last
-        // fraction of a second of video.
-        setTimeout(() => {
-          if (recorder.state !== 'inactive') recorder.stop();
-        }, 150);
-      }, { once: true });
-
-      // Compression runs in real time (no faster-than-playback shortcut
-      // with this approach), so the safety net has to cover the clip's
-      // actual length, not a fixed few seconds. video.duration (not a
-      // caller-supplied value) so this can never fall out of sync with
-      // what's actually about to be played back.
-      const durationSeconds = Number.isFinite(video.duration) ? video.duration : 0;
-      const budgetMs = Math.max(durationSeconds * 1500 + 10000, 20000);
-      timeoutId = setTimeout(() => finish(null), budgetMs);
-
-      video.play().then(() => {
-        drawing = true;
-        recorder.start();
-        requestAnimationFrame(drawFrame);
-      }).catch(() => finish(null));
-    }, { once: true });
-  });
+    return output.target.buffer ? new Blob([output.target.buffer], { type: 'video/mp4' }) : null;
+  } catch {
+    return null;
+  }
 }
 
 // The one entry point upload.html calls per file — returns everything

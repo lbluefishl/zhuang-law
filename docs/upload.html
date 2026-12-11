@@ -341,21 +341,24 @@
 
     // Videos only, and one at a time (this whole function already only
     // ever runs for one entry at a time — see the uploadBtn loop below) —
-    // this re-encodes in real time, so running several of these at once
-    // would both overload the phone's decoder and take just as long end to
-    // end anyway. Falls back to the original file untouched if the browser
-    // can't do this (older iOS, desktop browsers without MediaRecorder's
-    // mp4/webm support, or any failure mid-encode) — never blocks the upload.
+    // re-encoding several at once would overload the phone's decoder for
+    // no real gain. Falls back to the original file untouched if the
+    // browser can't do this (WebCodecs unsupported, or any failure
+    // mid-encode) — never blocks the upload.
     let blob = prepared.blob;
     let contentType = prepared.contentType;
     let ext = prepared.ext;
     if (prepared.mediaType === 'video') {
-      status.textContent = t(dict, 'upload.status_compressing');
-      const compressed = await compressVideo(file);
+      const compressed = await compressVideo(file, (progress) => {
+        const pct = Math.round(progress * 100);
+        progressFill.style.width = `${pct}%`;
+        status.textContent = t(dict, 'upload.status_compressing', { pct });
+      });
       if (compressed) {
         blob = compressed;
         contentType = compressed.type || 'video/mp4';
         ext = extFromMimeType(contentType);
+        progressFill.style.width = '0%'; // restart the bar for the upload phase that follows
       }
     }
 
