@@ -1,12 +1,13 @@
-// Hides the 'Well' nav link from everyone except admins -- it's Ashley's
-// birthday card, and now that the birthday's passed there's no reason for
-// it to sit in the main nav for every relative browsing the site. Purely
-// cosmetic, not a security boundary: board_messages RLS already governs
-// who can actually read/write there regardless of this link's visibility,
-// so a direct link still works fine for anyone who already has it.
-export function setBoardNavVisible(isAdmin) {
+// Hides the 'Well' nav link from everyone, including admins, for now -- it's
+// Ashley's birthday card, and there's currently no active occasion to show
+// it for. Purely cosmetic, not a security boundary: board_messages RLS
+// already governs who can actually read/write there regardless of this
+// link's visibility, so a direct link still works fine for anyone who
+// already has it. Revert to `link.hidden = !isAdmin` to bring it back for
+// admins once there's a new occasion worth surfacing.
+export function setBoardNavVisible(_isAdmin) {
   const link = document.getElementById('nav-board-link');
-  if (link) link.hidden = !isAdmin;
+  if (link) link.hidden = true;
 }
 
 // For pages that don't already fetch is_admin for some other reason --
