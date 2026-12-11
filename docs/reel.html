@@ -17,9 +17,13 @@
 </nav>
 
 <main>
-  <p class="loading-state" id="status" data-i18n="reel.loading">Loading…</p>
   <div class="reel-feed" id="reel-feed" hidden></div>
 </main>
+<!-- Sits outside <main>, not inside it -- a fixed, full-viewport overlay
+     covering the nav too, since there's nothing worth showing (or tapping)
+     underneath until the first video is actually ready. See the script
+     below for how long it actually stays up. -->
+<p class="loading-state reel-loading-overlay" id="status" data-i18n="reel.loading">Loading…</p>
 
 <dialog id="comments-drawer">
   <div class="drawer-header">
@@ -79,16 +83,20 @@
   let activeBarForCount = null;
 
   const videos = await loadReelVideos(supabaseClient);
-  status.remove();
-  feed.hidden = false;
 
   if (videos.length === 0) {
-    feed.hidden = true;
     status.remove();
     const empty = document.createElement('p');
     empty.className = 'empty-state';
     empty.textContent = t(dict, 'reel.empty');
     document.querySelector('main').appendChild(empty);
+  } else {
+    // Revealed now, not once the overlay above comes off -- the feed needs
+    // real layout for the IntersectionObserver-driven preload below to see
+    // anything to load (a `hidden` ancestor reports no intersection at
+    // all), so the loading overlay is what's actually hiding this from the
+    // visitor in the meantime, not this attribute.
+    feed.hidden = false;
   }
 
   // Global mute state — unmuting one video keeps the rest unmuted too,
@@ -176,20 +184,31 @@
   // rootMargin extends the trigger zone well past the actual viewport in
   // both directions, so a slide loads before it's about to be scrolled
   // into view and only unloads once it's genuinely well out of the way.
-  // ~4 screens each direction (~9 slides live at once) -- bigger than the
-  // original ~2-screen margin trades a bit of the resource-ceiling
-  // headroom back for less chance of ever seeing a load delay during fast
-  // scrolling; revisit downward if long-reel load times start creeping
-  // back in.
+  // ~2 screens each direction (~5 slides live at once) -- this was 400%
+  // (~9 slides live) until it turned out to be the actual cause of
+  // inconsistent multi-second stalls on the very next video: that many
+  // simultaneous in-flight video downloads compete for the same bandwidth,
+  // so which one actually finishes buffering first ends up fairly
+  // arbitrary. Narrower concentrates bandwidth on the slides actually
+  // about to be reached; revisit upward only if load delays start
+  // reappearing on fast scrolling instead.
   const loadObserver = new IntersectionObserver((entries) => {
     for (const entry of entries) {
       if (entry.isIntersecting) loadVideo(entry.target);
       else unloadVideo(entry.target);
     }
-  }, { rootMargin: '400% 0px 400% 0px' });
+  }, { rootMargin: '200% 0px 200% 0px' });
 
   // Play the in-view video, pause everything else — wired up immediately,
-  // not after the action bars finish loading.
+  // not after the action bars finish loading. threshold 0.5, not something
+  // higher -- adjacent slides are the same height with no gap between them,
+  // so their visible shares always sum to 1: the instant the incoming one
+  // crosses 50%, the outgoing one has necessarily just dropped below it,
+  // and both land in the same callback batch. That's the earliest point a
+  // clean one-at-a-time handoff is possible; a higher threshold (this used
+  // to be 0.6) just means waiting for more of the scroll-snap transition to
+  // finish playing out before the swap happens, which is what read as a lag
+  // after every scroll.
   const playObserver = new IntersectionObserver((entries) => {
     for (const entry of entries) {
       const video = entry.target.querySelector('video');
@@ -200,12 +219,24 @@
         video.pause();
       }
     }
-  }, { threshold: 0.6 });
+  }, { threshold: 0.5 });
 
   document.querySelectorAll('.reel-slide').forEach((slide) => {
     loadObserver.observe(slide);
     playObserver.observe(slide);
   });
+
+  // The overlay above stays up until the very first video is genuinely
+  // playing, not just until the feed's metadata/DOM is ready -- observing
+  // every slide just above already set the first one loading and playing,
+  // so this is just waiting on the same 'playing' signal loadVideo's own
+  // per-slide poster already waits for. Capped at 4s so a slow/broken
+  // connection never traps someone behind the overlay.
+  if (videos.length > 0) {
+    const firstVideo = feed.querySelector('.reel-slide video');
+    firstVideo.addEventListener('playing', () => status.remove(), { once: true });
+    setTimeout(() => status.remove(), 4000);
+  }
 
   // Now attach each slide's action bar, all in parallel rather than one at a
   // time — the feed above is already scrollable/playable while this runs.

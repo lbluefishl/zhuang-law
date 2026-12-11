@@ -53,6 +53,22 @@
   opacity: 0;
 }
 
+/* Covers the whole viewport (nav included) until the first video's
+   actually playing -- see reel.html for why. Positioning/background
+   override .loading-state's plain inline-paragraph layout entirely; other
+   pages using that class are untouched since this is additive. */
+.reel-loading-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  padding: 0;
+  background: var(--bg);
+}
+
 .reel-mute-badge {
   position: absolute;
   top: 14px;
