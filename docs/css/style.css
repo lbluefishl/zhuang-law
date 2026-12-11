@@ -730,6 +730,17 @@ dialog#avatar-crop-dialog h2 {
   cursor: pointer;
 }
 
+/* .secondary-button above sets display:inline-flex unconditionally, which
+   would otherwise override the plain [hidden] attribute's own display:none
+   — author styles win over the browser's default hidden behavior regardless
+   of selector specificity (same issue as .site-nav a[hidden] above). Needed
+   for upload.html's prepare/upload buttons, which start hidden and have no
+   text until JS fills them in -- without this they rendered as two blank
+   boxes on page load. */
+.secondary-button[hidden] {
+  display: none;
+}
+
 /* The input's own box is a plain reset (no border/padding/background — see
    the excluded selector above), so only its ::file-selector-button below and
    the native "no file chosen" text actually show, sitting flush with the

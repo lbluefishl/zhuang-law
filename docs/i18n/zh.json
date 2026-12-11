@@ -122,9 +122,10 @@
     "album_label": "相册",
     "date_label": "日期",
     "date_warning": "找不到可靠的日期——请检查一下",
+    "duplicate_warning": "网站上已经有这个文件——请在再次上传前检查一下",
     "remove_btn": "移除",
     "upload_btn": "上传({n})",
-    "status_uploading": "上传中…",
+    "status_uploading": "上传中…{pct}%",
     "status_done": "已添加",
     "status_error": "失败:{reason}"
   },

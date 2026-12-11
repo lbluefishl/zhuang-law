@@ -122,9 +122,10 @@
     "album_label": "Album",
     "date_label": "Date",
     "date_warning": "No reliable date found — please check this",
+    "duplicate_warning": "Already on the site — check before uploading again",
     "remove_btn": "Remove",
     "upload_btn": "Upload ({n})",
-    "status_uploading": "Uploading…",
+    "status_uploading": "Uploading… {pct}%",
     "status_done": "Added",
     "status_error": "Failed: {reason}"
   },

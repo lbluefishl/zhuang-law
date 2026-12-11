@@ -10,7 +10,7 @@
   <a href="board.html" id="nav-board-link" hidden data-i18n="nav.board">Well</a>
   <a href="reel.html" data-i18n="nav.reel">Stream</a>
   <span class="spacer"></span>
-  <a href="cats.html" class="nav-secondary" data-i18n="nav.cats">Fiyero &amp; Satine</a>
+  <a href="cats.html" hidden class="nav-secondary" data-i18n="nav.cats">Fiyero &amp; Satine</a>
   <a href="settings.html" class="nav-secondary" data-i18n="nav.settings">Settings</a>
   <button class="sign-out" data-sign-out data-i18n="nav.sign_out">Sign out</button>
 </nav>
@@ -61,6 +61,18 @@
     .from('collections').select(`id, ${NAME_COLUMN}`).order('display_order');
   if (collectionsError) throw collectionsError;
 
+  // Dedup guard: every filename already on the site (any collection — same
+  // scope as the local pipeline's own re-run safety, see
+  // pipeline/lib/supabase.js's fetchExistingKeys), plus every filename
+  // staged or uploaded during this page session. Checked (and extended) as
+  // each file is staged below, so both "this was already uploaded before"
+  // and "you just picked the same file twice in this batch" get flagged the
+  // same way.
+  const { data: existingFilenameRows, error: existingFilenameError } = await supabaseClient
+    .from('media').select('source_filename').not('source_filename', 'is', null);
+  if (existingFilenameError) throw existingFilenameError;
+  const seenFilenames = new Set(existingFilenameRows.map((r) => r.source_filename));
+
   const fileInput = document.getElementById('file-input');
   const prepareBtn = document.getElementById('prepare-btn');
   const preparingStatus = document.getElementById('preparing-status');
@@ -98,11 +110,19 @@
     const card = document.createElement('div');
     card.className = 'upload-card';
 
+    // Thumbnail + fields + remove button on one row; the status/progress
+    // line (added by uploadEntry below) runs the full width underneath,
+    // once there's actually an upload in progress to report on — kept
+    // separate from this row so it never ends up visually sharing space
+    // with the date/time fields above it.
+    const topRow = document.createElement('div');
+    topRow.className = 'upload-card-top';
+
     const thumb = document.createElement('img');
     thumb.className = 'upload-thumb';
     thumb.src = URL.createObjectURL(prepared.thumbBlob);
     thumb.alt = '';
-    card.appendChild(thumb);
+    topRow.appendChild(thumb);
 
     const body = document.createElement('div');
     body.className = 'upload-card-body';
@@ -149,10 +169,20 @@
       body.appendChild(warning);
     }
 
-    card.appendChild(body);
+    // seenFilenames already holds every filename on the site plus every
+    // filename staged earlier in this session (added right below,
+    // regardless of whether THIS file turns out to be a duplicate) — so a
+    // second copy of the same filename, in this batch or a later one, gets
+    // flagged the same way a true repeat upload would.
+    if (seenFilenames.has(file.name)) {
+      const dupWarning = document.createElement('p');
+      dupWarning.className = 'upload-date-warning';
+      dupWarning.textContent = t(dict, 'upload.duplicate_warning');
+      body.appendChild(dupWarning);
+    }
+    seenFilenames.add(file.name);
 
-    const rightCol = document.createElement('div');
-    rightCol.className = 'upload-card-right';
+    topRow.appendChild(body);
 
     const removeBtn = document.createElement('button');
     removeBtn.type = 'button';
@@ -166,16 +196,31 @@
       if (idx !== -1) staged.splice(idx, 1);
       updateUploadButton();
     });
-    rightCol.appendChild(removeBtn);
+    topRow.appendChild(removeBtn);
+
+    card.appendChild(topRow);
+
+    // Status text + progress bar — stays hidden (and takes up no space)
+    // until uploadEntry() actually starts this card's upload.
+    const progressRow = document.createElement('div');
+    progressRow.className = 'upload-progress-row';
+    progressRow.hidden = true;
 
     const status = document.createElement('span');
     status.className = 'upload-status';
-    rightCol.appendChild(status);
+    progressRow.appendChild(status);
 
-    card.appendChild(rightCol);
+    const progressTrack = document.createElement('div');
+    progressTrack.className = 'upload-progress-track';
+    const progressFill = document.createElement('div');
+    progressFill.className = 'upload-progress-fill';
+    progressTrack.appendChild(progressFill);
+    progressRow.appendChild(progressTrack);
+
+    card.appendChild(progressRow);
     reviewList.appendChild(card);
 
-    return { card, albumSelect, dateInput, timeInput, status, removeBtn };
+    return { card, albumSelect, dateInput, timeInput, status, progressRow, progressFill, removeBtn };
   }
 
   // Picking files just lists them -- it does NOT start preparing previews.
@@ -254,26 +299,63 @@
     return data;
   }
 
-  async function putToR2(uploadUrl, headers, blob) {
-    const res = await fetch(uploadUrl, { method: 'PUT', headers, body: blob });
-    if (!res.ok) throw new Error(`Upload failed (${res.status})`);
+  // XMLHttpRequest, not fetch — fetch has no portable way to observe
+  // upload progress (its ReadableStream request-body support isn't there
+  // on Safari/iOS, which is exactly the browser this page has to work on).
+  // xhr.upload's 'progress' event is the one thing that reliably reports
+  // bytes sent so far across every browser this needs to support.
+  function putToR2(uploadUrl, headers, blob, onProgress) {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('PUT', uploadUrl);
+      for (const [key, value] of Object.entries(headers || {})) xhr.setRequestHeader(key, value);
+      xhr.upload.addEventListener('progress', (e) => {
+        if (e.lengthComputable) onProgress(e.loaded);
+      });
+      xhr.addEventListener('load', () => {
+        if (xhr.status >= 200 && xhr.status < 300) {
+          onProgress(blob.size); // covers the gap between the last progress event and 'load' on a fast/tiny upload
+          resolve();
+        } else {
+          reject(new Error(`Upload failed (${xhr.status})`));
+        }
+      });
+      xhr.addEventListener('error', () => reject(new Error('Upload failed (network error)')));
+      xhr.send(blob);
+    });
   }
 
   async function uploadEntry(entry) {
-    const { prepared, file, albumSelect, dateInput, timeInput, status } = entry;
+    const { prepared, file, albumSelect, dateInput, timeInput, status, progressRow, progressFill } = entry;
     albumSelect.disabled = true;
     dateInput.disabled = true;
     timeInput.disabled = true;
     entry.removeBtn.disabled = true;
-    status.textContent = t(dict, 'upload.status_uploading');
+    progressRow.hidden = false;
+    progressFill.classList.remove('upload-progress-fill-error');
+
+    // Weighted by actual byte size, not "two uploads = 50/50 each" — the
+    // thumbnail is tens of KB and the media file can be hundreds of MB, so
+    // treating them as equal halves would make the bar race to ~50% almost
+    // instantly (thumbnail done) and then crawl for the rest of the actual
+    // wait, which is more misleading than no bar at all.
+    const totalBytes = prepared.blob.size + prepared.thumbBlob.size;
+    let mediaLoaded = 0;
+    let thumbLoaded = 0;
+    function reportProgress() {
+      const pct = totalBytes ? Math.min(100, Math.round(((mediaLoaded + thumbLoaded) / totalBytes) * 100)) : 0;
+      progressFill.style.width = `${pct}%`;
+      status.textContent = t(dict, 'upload.status_uploading', { pct });
+    }
+    reportProgress();
 
     const [mediaTarget, thumbTarget] = await Promise.all([
       getUploadUrl('media', prepared.ext, prepared.contentType),
       getUploadUrl('thumbnail', '.jpg', 'image/jpeg'),
     ]);
     await Promise.all([
-      putToR2(mediaTarget.uploadUrl, mediaTarget.headers, prepared.blob),
-      putToR2(thumbTarget.uploadUrl, thumbTarget.headers, prepared.thumbBlob),
+      putToR2(mediaTarget.uploadUrl, mediaTarget.headers, prepared.blob, (loaded) => { mediaLoaded = loaded; reportProgress(); }),
+      putToR2(thumbTarget.uploadUrl, thumbTarget.headers, prepared.thumbBlob, (loaded) => { thumbLoaded = loaded; reportProgress(); }),
     ]);
 
     // Same RLS path as everything else admin does client-side (see
@@ -296,6 +378,7 @@
     if (insertError) throw insertError;
 
     entry.uploaded = true;
+    progressFill.style.width = '100%';
     status.textContent = t(dict, 'upload.status_done');
   }
 
@@ -311,6 +394,7 @@
         await uploadEntry(entry);
       } catch (err) {
         entry.status.textContent = t(dict, 'upload.status_error', { reason: err.message });
+        entry.progressFill.classList.add('upload-progress-fill-error');
         entry.card.classList.add('upload-row-error');
         entry.albumSelect.disabled = false;
         entry.dateInput.disabled = false;

@@ -41,10 +41,13 @@
 #upload-btn { margin-top: 12px; }
 
 .upload-card {
-  display: flex;
-  gap: 12px;
   padding: 12px 0;
   border-bottom: 1px solid var(--border);
+}
+
+.upload-card-top {
+  display: flex;
+  gap: 12px;
 }
 
 .upload-thumb {
@@ -100,16 +103,9 @@
   color: #ff6b5e;
 }
 
-.upload-card-right {
-  flex-shrink: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 8px;
-}
-
 .upload-remove {
+  flex-shrink: 0;
+  align-self: flex-start;
   min-width: 32px;
   min-height: 32px;
   border: none;
@@ -120,12 +116,50 @@
   cursor: pointer;
 }
 
+/* Status text + progress bar — its own full-width row below the thumbnail
+   and fields, not squeezed into a right-hand column next to them (that's
+   what used to visually overlap the date/time row on a narrow screen). */
+.upload-progress-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+/* Same display-vs-[hidden] precedence issue as .secondary-button[hidden]
+   above -- this row's own `display: flex` would otherwise win over the
+   [hidden] attribute set on it before an upload starts. */
+.upload-progress-row[hidden] {
+  display: none;
+}
+
 .upload-status {
   flex-shrink: 0;
   color: var(--text-muted);
   font-size: 0.85rem;
-  text-align: right;
+  /* Widest realistic value is "Uploading… 100%" — reserving its width up
+     front stops the bar's length from visibly resizing every time the
+     percentage's digit count changes. */
+  min-width: 7em;
 }
+
+.upload-progress-track {
+  flex: 1;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.upload-progress-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 200ms ease-out;
+}
+
+.upload-progress-fill-error { background: #ff6b5e; }
 
 .upload-row-error { color: #ff6b5e; }
 .upload-row-error .upload-status { color: #ff6b5e; }

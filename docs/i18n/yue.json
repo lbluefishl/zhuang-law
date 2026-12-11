@@ -122,9 +122,10 @@
     "album_label": "相簿",
     "date_label": "日期",
     "date_warning": "搵唔到可靠嘅日期——唔該檢查下",
+    "duplicate_warning": "網站上已經有呢個檔——上載之前睇清楚",
     "remove_btn": "移除",
     "upload_btn": "上載 ({n})",
-    "status_uploading": "上載緊…",
+    "status_uploading": "上載緊…{pct}%",
     "status_done": "加咗喇",
     "status_error": "失敗:{reason}"
   },
