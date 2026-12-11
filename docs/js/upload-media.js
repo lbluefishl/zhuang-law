@@ -66,6 +66,34 @@ function makePhotoThumbnail(bitmap) {
 // MediaError.code values (there's no built-in name-lookup for these).
 const MEDIA_ERROR_NAMES = { 1: 'MEDIA_ERR_ABORTED', 2: 'MEDIA_ERR_NETWORK', 3: 'MEDIA_ERR_DECODE', 4: 'MEDIA_ERR_SRC_NOT_SUPPORTED' };
 
+// Same rationale and threshold as pipeline/lib/thumbnails.js's
+// BLACK_MEAN_THRESHOLD -- the true first frame is sometimes solid/near-black
+// (camera warm-up, focus hunting), and that was exactly what showed up as a
+// black thumbnail for a few uploads. Sampling instead of reading every pixel
+// keeps this cheap on a phone.
+const BLACK_MEAN_THRESHOLD = 12;
+function frameBrightness(canvas) {
+  const { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+  let sum = 0;
+  let count = 0;
+  for (let i = 0; i < data.length; i += 4 * 10) {
+    sum += (data[i] + data[i + 1] + data[i + 2]) / 3;
+    count++;
+  }
+  return count ? sum / count : 0;
+}
+
+function grabCanvasFrame(video) {
+  const canvas = document.createElement('canvas');
+  const scale = THUMB_WIDTH / video.videoWidth;
+  canvas.width = THUMB_WIDTH;
+  canvas.height = Math.round(video.videoHeight * Math.min(scale, 1));
+  canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+  return canvas;
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
 function makeVideoThumbnailAndMeta(file) {
   return new Promise((resolve, reject) => {
     const video = document.createElement('video');
@@ -126,17 +154,31 @@ function makeVideoThumbnailAndMeta(file) {
     // (iOS included -- this is precisely the muted+playsInline exemption)
     // actually honors without a user gesture, and it's the same signal
     // reel.html's poster-hiding fix already relies on for "a real frame is
-    // now on screen" on mobile. So: briefly play, grab the frame the moment
-    // `playing` fires, pause immediately.
+    // now on screen" on mobile. So: briefly play, starting from the moment
+    // `playing` fires (see below for why that doesn't mean pausing immediately).
     video.addEventListener('playing', async () => {
       try {
+        // Keep playing (silently, already muted) across a few short delays
+        // instead of grabbing frame 0 and pausing immediately -- a seek
+        // would reopen the exact iOS stall this muted-autoplay approach was
+        // built to avoid (see the block comment above), so this samples
+        // further into the same uninterrupted playback instead. Stops as
+        // soon as a frame isn't black; if every attempt is, keeps the
+        // brightest one rather than erroring the upload out over it.
+        let bestCanvas = null;
+        let bestBrightness = -1;
+        for (const delay of [0, 300, 600, 1000]) {
+          if (delay > 0) await sleep(delay);
+          const canvas = grabCanvasFrame(video);
+          const brightness = frameBrightness(canvas);
+          if (brightness > bestBrightness) {
+            bestCanvas = canvas;
+            bestBrightness = brightness;
+          }
+          if (brightness >= BLACK_MEAN_THRESHOLD) break;
+        }
         video.pause();
-        const canvas = document.createElement('canvas');
-        const scale = THUMB_WIDTH / video.videoWidth;
-        canvas.width = THUMB_WIDTH;
-        canvas.height = Math.round(video.videoHeight * Math.min(scale, 1));
-        canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
-        const thumbBlob = await canvasToJpegBlob(canvas);
+        const thumbBlob = await canvasToJpegBlob(bestCanvas);
         cleanupAndResolve({
           thumbBlob,
           width: video.videoWidth,

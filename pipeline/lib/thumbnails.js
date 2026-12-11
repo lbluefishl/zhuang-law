@@ -25,22 +25,49 @@ async function grabFrame(filePath, tmpFile, seekTime) {
   ]);
 }
 
+// Many phone cameras (and some camera apps' black-frame-while-focusing
+// behavior) leave the true first frame solid or near-black -- grabbing frame
+// 0 unconditionally (as this used to) reliably reproduced that as the
+// thumbnail. A mean channel value this low is "basically black"; anything
+// legitimately that dark as a real first frame is rare enough that falling
+// forward a bit is the better bet.
+const BLACK_MEAN_THRESHOLD = 12;
+// Frame 0 is tried first and preferred when it isn't black -- it's exactly
+// the frame a <video> shows the instant playback starts (currentTime 0), so
+// the thumbnail/poster overlay (reel.html) hands off to real playback with
+// no visible content jump. Only moves on to a later timestamp when frame 0
+// itself fails to grab or comes back black.
+const SEEK_ATTEMPTS = ['00:00:00.0', '00:00:00.5', '00:00:01.5'];
+
+async function meanBrightness(buffer) {
+  const { channels } = await sharp(buffer).stats();
+  return channels.slice(0, 3).reduce((sum, c) => sum + c.mean, 0) / Math.min(3, channels.length);
+}
+
 export async function makeVideoThumbnail(filePath) {
   const tmpFile = path.join(os.tmpdir(), `thumb-${crypto.randomUUID()}.jpg`);
   try {
-    try {
-      // True first frame, not 0.5s in — this is also exactly the frame a
-      // <video> shows the instant playback starts (currentTime 0), so the
-      // thumbnail/poster overlay (reel.html) hands off to real playback
-      // with no visible content jump. Only falls back to 0.5s if frame 0
-      // itself fails to grab (e.g. a genuinely zero-length stream) — better
-      // to get a slightly-off thumbnail than no thumbnail at all.
-      await grabFrame(filePath, tmpFile, '00:00:00.0');
-    } catch {
-      await grabFrame(filePath, tmpFile, '00:00:00.5');
+    let bestBuffer = null;
+    let bestBrightness = -1;
+    for (const seekTime of SEEK_ATTEMPTS) {
+      try {
+        await grabFrame(filePath, tmpFile, seekTime);
+      } catch {
+        continue; // this timestamp didn't exist in the stream -- try the next one
+      }
+      const buffer = await fs.readFile(tmpFile);
+      const brightness = await meanBrightness(buffer);
+      if (brightness > bestBrightness) {
+        bestBuffer = buffer;
+        bestBrightness = brightness;
+      }
+      if (brightness >= BLACK_MEAN_THRESHOLD) break; // good enough -- stop here rather than drifting further from frame 0
     }
-    const buffer = await fs.readFile(tmpFile);
-    return sharp(buffer).jpeg({ quality: 80 }).toBuffer();
+    // Every attempt came back black (or failed to grab) -- still use
+    // whichever frame was brightest rather than erroring the whole upload
+    // out over a thumbnail.
+    if (!bestBuffer) throw new Error('Could not grab any frame from video');
+    return sharp(bestBuffer).jpeg({ quality: 80 }).toBuffer();
   } finally {
     await fs.rm(tmpFile, { force: true });
   }
