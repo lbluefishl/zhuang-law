@@ -1,0 +1,103 @@
+<title>Compression test — Admin</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<link rel="stylesheet" href="css/style.css">
+
+<style>
+  /* One-off diagnostic page, not part of the site's normal nav or admin.css
+     card system — just enough styling to read the results clearly on a
+     phone. Nothing here uploads or writes anything; picking a file only
+     runs compressVideo() locally and shows what came out. */
+  .test-card { border: 1px solid var(--border); border-radius: 8px; padding: 14px; margin: 14px 0; }
+  .test-card h3 { margin: 0 0 8px; font-size: 1em; word-break: break-all; }
+  .test-row { display: flex; gap: 16px; flex-wrap: wrap; margin-top: 10px; }
+  .test-col { flex: 1; min-width: 220px; }
+  .test-col video { width: 100%; max-height: 360px; background: #000; border-radius: 4px; }
+  .test-stats { font-size: 0.9em; color: var(--text-muted); margin: 6px 0 0; }
+  .test-stats strong { color: var(--text); }
+  .test-shrink { color: var(--accent); font-weight: 600; }
+</style>
+
+<main>
+  <h1>Video compression test</h1>
+  <p class="test-stats">Pick one or more videos (your camera roll, including ones already on the site) to run the new on-device compression locally and compare the result right here. Nothing is uploaded or saved — this page only tests the technique.</p>
+  <p id="status" class="loading-state"></p>
+  <input type="file" id="file-input" accept="video/*" multiple>
+  <div id="results"></div>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.0/dist/umd/supabase.js"></script>
+<script type="module">
+  import { requireAuth } from './js/auth-guard.js';
+  import { compressVideo } from './js/upload-media.js';
+  import { supabaseClient } from './js/supabase-client.js';
+
+  const session = await requireAuth();
+
+  // Page-level gate, same approach as admin-comments.html — this is a
+  // debugging tool, not something every relative should be able to open.
+  const { data: myProfile, error: profileError } = await supabaseClient
+    .from('profiles').select('is_admin').eq('id', session.user.id).single();
+  if (profileError || !myProfile?.is_admin) {
+    window.location.href = 'gallery.html';
+    throw new Error('Not an admin — redirected.');
+  }
+
+  const status = document.getElementById('status');
+  const input = document.getElementById('file-input');
+  const results = document.getElementById('results');
+
+  function formatMB(bytes) {
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
+  input.addEventListener('change', async () => {
+    const files = Array.from(input.files || []);
+    input.value = '';
+    for (const file of files) {
+      const card = document.createElement('div');
+      card.className = 'test-card';
+      const title = document.createElement('h3');
+      title.textContent = file.name;
+      card.appendChild(title);
+
+      const stats = document.createElement('p');
+      stats.className = 'test-stats';
+      stats.textContent = `Original: ${formatMB(file.size)} — compressing… (this plays the whole clip in real time, so it takes about as long as the video itself)`;
+      card.appendChild(stats);
+
+      const row = document.createElement('div');
+      row.className = 'test-row';
+      const origCol = document.createElement('div');
+      origCol.className = 'test-col';
+      const origVideo = document.createElement('video');
+      origVideo.controls = true;
+      origVideo.src = URL.createObjectURL(file);
+      origCol.append('Original', origVideo);
+      row.appendChild(origCol);
+      card.appendChild(row);
+      results.prepend(card);
+
+      const started = performance.now();
+      const compressed = await compressVideo(file);
+      const elapsedSeconds = (performance.now() - started) / 1000;
+
+      if (!compressed) {
+        stats.textContent = `Original: ${formatMB(file.size)} — compression not supported/failed on this browser (upload.html would fall back to the original file, same as before).`;
+        continue;
+      }
+
+      const shrinkPct = Math.round((1 - compressed.size / file.size) * 100);
+      stats.innerHTML = `Original: <strong>${formatMB(file.size)}</strong> → Compressed: <strong>${formatMB(compressed.size)}</strong> ` +
+        `(<span class="test-shrink">${shrinkPct}% smaller</span>, took ${elapsedSeconds.toFixed(1)}s)`;
+
+      const compCol = document.createElement('div');
+      compCol.className = 'test-col';
+      const compVideo = document.createElement('video');
+      compVideo.controls = true;
+      compVideo.src = URL.createObjectURL(compressed);
+      compCol.append('Compressed', compVideo);
+      row.appendChild(compCol);
+    }
+  });
+</script>

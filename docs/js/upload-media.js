@@ -218,6 +218,164 @@ async function resolveDateTaken(file) {
   return { date: new Date(), source: 'none' };
 }
 
+// Every upload here comes from an iPhone, which records raw H.264/HEVC at
+// 10-24 Mbps with zero transcoding anywhere downstream -- a 20s clip can be
+// 50+ MB, which is what was turning reel.html's feed into a slideshow of
+// multi-second stalls. Shrinking that before it ever leaves the phone is a
+// much bigger win than anything the feed's own preloading logic can do.
+//
+// Deliberately NOT WebCodecs: VideoEncoder has been on iOS since 16.4, but
+// AudioEncoder only landed in Safari 26 (late 2026) -- on every iPhone
+// older than that, a WebCodecs re-encode would silently produce video with
+// no sound. MediaRecorder's own audio encoding is a much older, separately
+// supported path (Safari has muxed real MP4 -- H.264 + AAC -- out of
+// MediaRecorder since ~14.5), so capturing playback through
+// <video>.captureStream() gets real audio on phones years older than
+// WebCodecs-with-sound would allow, at the cost of needing to play the
+// clip in real time to capture it (no faster-than-realtime shortcut here).
+// Never blocks an upload: any unsupported API, failed encoder construction,
+// or decode error just resolves null, and the caller uploads the original
+// file untouched -- same as today.
+const COMPRESS_SHORT_SIDE = 720;
+const COMPRESS_VIDEO_BITRATE = 2_500_000;
+const COMPRESS_AUDIO_BITRATE = 128_000;
+
+function pickCompressMimeType() {
+  if (typeof MediaRecorder === 'undefined' || !MediaRecorder.isTypeSupported) return null;
+  const candidates = [
+    'video/mp4;codecs=avc1,mp4a.40.2',
+    'video/mp4;codecs=avc1',
+    'video/mp4',
+    'video/webm;codecs=vp9,opus',
+    'video/webm',
+  ];
+  return candidates.find((type) => MediaRecorder.isTypeSupported(type)) || null;
+}
+
+// Keeps the short side at/under 720 (so a 1080x1920 phone video becomes
+// 720x1280) without ever upscaling something already smaller than that.
+function compressTargetSize(width, height) {
+  const shortSide = Math.min(width, height);
+  if (shortSide <= COMPRESS_SHORT_SIDE) return { width, height };
+  const scale = COMPRESS_SHORT_SIDE / shortSide;
+  return {
+    width: Math.round((width * scale) / 2) * 2,
+    height: Math.round((height * scale) / 2) * 2,
+  };
+}
+
+export function compressVideo(file) {
+  return new Promise((resolve) => {
+    const mimeType = pickCompressMimeType();
+    if (!mimeType || !HTMLCanvasElement.prototype.captureStream) {
+      resolve(null);
+      return;
+    }
+
+    const video = document.createElement('video');
+    video.muted = true;
+    video.playsInline = true;
+    video.preload = 'auto';
+    // Same reasoning as makeVideoThumbnailAndMeta above: iOS only reliably
+    // decodes a <video> that's actually attached to the document.
+    video.style.cssText = 'position:absolute; width:1px; height:1px; opacity:0; pointer-events:none;';
+    document.body.appendChild(video);
+
+    const canvas = document.createElement('canvas');
+    canvas.style.cssText = video.style.cssText;
+    document.body.appendChild(canvas);
+
+    let settled = false;
+    let drawing = false;
+    let timeoutId = null;
+
+    function cleanup() {
+      clearTimeout(timeoutId);
+      drawing = false;
+      URL.revokeObjectURL(video.src);
+      video.remove();
+      canvas.remove();
+    }
+    function finish(result) {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(result);
+    }
+
+    video.addEventListener('error', () => finish(null));
+    video.src = URL.createObjectURL(file);
+
+    video.addEventListener('loadedmetadata', () => {
+      const { width, height } = compressTargetSize(video.videoWidth, video.videoHeight);
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+
+      let sourceStream;
+      try {
+        sourceStream = video.captureStream();
+      } catch {
+        finish(null);
+        return;
+      }
+      const canvasStream = canvas.captureStream(30);
+      const combined = new MediaStream([...canvasStream.getVideoTracks(), ...sourceStream.getAudioTracks()]);
+
+      let recorder;
+      try {
+        recorder = new MediaRecorder(combined, {
+          mimeType,
+          videoBitsPerSecond: COMPRESS_VIDEO_BITRATE,
+          audioBitsPerSecond: COMPRESS_AUDIO_BITRATE,
+        });
+      } catch {
+        finish(null);
+        return;
+      }
+
+      const chunks = [];
+      recorder.addEventListener('dataavailable', (event) => {
+        if (event.data.size > 0) chunks.push(event.data);
+      });
+      recorder.addEventListener('error', () => finish(null));
+      recorder.addEventListener('stop', () => {
+        finish(chunks.length ? new Blob(chunks, { type: mimeType.split(';')[0] }) : null);
+      });
+
+      function drawFrame() {
+        if (!drawing) return;
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        requestAnimationFrame(drawFrame);
+      }
+
+      video.addEventListener('ended', () => {
+        // A short delay lets the last couple of drawn frames actually reach
+        // the recorder before stopping it, instead of cutting the last
+        // fraction of a second of video.
+        setTimeout(() => {
+          if (recorder.state !== 'inactive') recorder.stop();
+        }, 150);
+      }, { once: true });
+
+      // Compression runs in real time (no faster-than-playback shortcut
+      // with this approach), so the safety net has to cover the clip's
+      // actual length, not a fixed few seconds. video.duration (not a
+      // caller-supplied value) so this can never fall out of sync with
+      // what's actually about to be played back.
+      const durationSeconds = Number.isFinite(video.duration) ? video.duration : 0;
+      const budgetMs = Math.max(durationSeconds * 1500 + 10000, 20000);
+      timeoutId = setTimeout(() => finish(null), budgetMs);
+
+      video.play().then(() => {
+        drawing = true;
+        recorder.start();
+        requestAnimationFrame(drawFrame);
+      }).catch(() => finish(null));
+    }, { once: true });
+  });
+}
+
 // The one entry point upload.html calls per file — returns everything
 // needed to ask get-upload-url for two upload slots (media + thumbnail) and
 // then insert the media row directly, or throws with a message safe to

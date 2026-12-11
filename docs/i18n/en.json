@@ -125,6 +125,7 @@
     "duplicate_warning": "Already on the site — check before uploading again",
     "remove_btn": "Remove",
     "upload_btn": "Upload ({n})",
+    "status_compressing": "Compressing…",
     "status_uploading": "Uploading… {pct}%",
     "status_done": "Added",
     "status_error": "Failed: {reason}"

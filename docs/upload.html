@@ -29,7 +29,7 @@
 <script type="module">
   import { supabaseClient } from './js/supabase-client.js';
   import { requireAuth, initSignOutButtons } from './js/auth-guard.js';
-  import { prepareUpload } from './js/upload-media.js';
+  import { prepareUpload, compressVideo } from './js/upload-media.js';
   import { setBoardNavVisible } from './js/nav-admin.js';
   import { applyStoredLanguage, syncLanguageFromProfile, getStoredLanguage, t } from './js/i18n.js';
 
@@ -325,6 +325,11 @@
     });
   }
 
+  function extFromMimeType(mimeType) {
+    if (mimeType.includes('webm')) return '.webm';
+    return '.mp4';
+  }
+
   async function uploadEntry(entry) {
     const { prepared, file, albumSelect, dateInput, timeInput, status, progressRow, progressFill } = entry;
     albumSelect.disabled = true;
@@ -334,12 +339,32 @@
     progressRow.hidden = false;
     progressFill.classList.remove('upload-progress-fill-error');
 
+    // Videos only, and one at a time (this whole function already only
+    // ever runs for one entry at a time — see the uploadBtn loop below) —
+    // this re-encodes in real time, so running several of these at once
+    // would both overload the phone's decoder and take just as long end to
+    // end anyway. Falls back to the original file untouched if the browser
+    // can't do this (older iOS, desktop browsers without MediaRecorder's
+    // mp4/webm support, or any failure mid-encode) — never blocks the upload.
+    let blob = prepared.blob;
+    let contentType = prepared.contentType;
+    let ext = prepared.ext;
+    if (prepared.mediaType === 'video') {
+      status.textContent = t(dict, 'upload.status_compressing');
+      const compressed = await compressVideo(file);
+      if (compressed) {
+        blob = compressed;
+        contentType = compressed.type || 'video/mp4';
+        ext = extFromMimeType(contentType);
+      }
+    }
+
     // Weighted by actual byte size, not "two uploads = 50/50 each" — the
     // thumbnail is tens of KB and the media file can be hundreds of MB, so
     // treating them as equal halves would make the bar race to ~50% almost
     // instantly (thumbnail done) and then crawl for the rest of the actual
     // wait, which is more misleading than no bar at all.
-    const totalBytes = prepared.blob.size + prepared.thumbBlob.size;
+    const totalBytes = blob.size + prepared.thumbBlob.size;
     let mediaLoaded = 0;
     let thumbLoaded = 0;
     function reportProgress() {
@@ -350,11 +375,11 @@
     reportProgress();
 
     const [mediaTarget, thumbTarget] = await Promise.all([
-      getUploadUrl('media', prepared.ext, prepared.contentType),
+      getUploadUrl('media', ext, contentType),
       getUploadUrl('thumbnail', '.jpg', 'image/jpeg'),
     ]);
     await Promise.all([
-      putToR2(mediaTarget.uploadUrl, mediaTarget.headers, prepared.blob, (loaded) => { mediaLoaded = loaded; reportProgress(); }),
+      putToR2(mediaTarget.uploadUrl, mediaTarget.headers, blob, (loaded) => { mediaLoaded = loaded; reportProgress(); }),
       putToR2(thumbTarget.uploadUrl, thumbTarget.headers, prepared.thumbBlob, (loaded) => { thumbLoaded = loaded; reportProgress(); }),
     ]);
 
