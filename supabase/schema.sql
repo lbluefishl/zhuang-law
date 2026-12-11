@@ -93,8 +93,31 @@ create table profiles (
   -- whole separate storage bucket + its own RLS would be infrastructure this
   -- doesn't need. Reuses the already-verified profiles_update_own policy.
   avatar_data_url text,
-  is_admin boolean not null default false
+  is_admin boolean not null default false,
+  -- Updated on every page load (js/auth-guard.js's requireAuth(), via
+  -- touch_last_active() below) -- a real "is this person actually using
+  -- the site" signal, unlike auth.users.last_sign_in_at, which only moves
+  -- on an actual login and can go stale for weeks once a session is
+  -- persisted and silently auto-refreshing.
+  last_active_at timestamptz
 );
+
+-- SECURITY DEFINER, not a plain client-side UPDATE via profiles_update_own
+-- (policies.sql) -- that policy only checks row ownership, not which
+-- columns get changed, so this is the one safe thing a caller can do to
+-- their own row without relying on the client to behave.
+create or replace function public.touch_last_active()
+returns void
+language plpgsql
+security definer set search_path = public
+as $$
+begin
+  update profiles set last_active_at = now() where id = auth.uid();
+end;
+$$;
+
+grant execute on function public.touch_last_active() to authenticated;
+revoke execute on function public.touch_last_active() from anon, public;
 
 create table comments (
   id uuid primary key default gen_random_uuid(),
