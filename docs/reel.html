@@ -123,12 +123,22 @@
   // during fast scrolling, with neighbors getting played and paused in
   // quick succession), and treating THAT as a blocked autoplay used to
   // flip the whole feed to muted for the rest of the visit over nothing.
+  //
+  // The fallback only mutes THIS video, not the shared `muted` state or
+  // every badge -- iOS Safari's unmuted-autoplay allowance can apparently
+  // lapse and need re-granting every few slides while scrolling (this
+  // doesn't happen on desktop Firefox), and muting the whole feed over one
+  // slide's rejection just compounds that into the whole rest of the visit
+  // going silent. Leaving the shared state alone means the very next
+  // updatePlayingNeighbors() call resets this video's muted flag back to
+  // the real target and gives it another try, instead of it staying muted
+  // until someone taps the badge.
   function tryPlay(video) {
     video.play().catch((err) => {
       if (!video.muted && err.name === 'NotAllowedError') {
         video.muted = true;
-        muted = true;
-        document.querySelectorAll('.reel-mute-badge').forEach((b) => { b.textContent = '🔇'; });
+        const badge = video.closest('.reel-slide')?.querySelector('.reel-mute-badge');
+        if (badge) badge.textContent = '🔇';
         video.play().catch(() => {});
       }
     });
