@@ -176,8 +176,31 @@
     // playing, rather than leaving it stuck until the next scroll.
     video.addEventListener('pause', () => {
       if (pausedByUser.has(video)) return; // the visitor asked for this
+      if (document.hidden) return; // backgrounded/locked -- a real pause, never fight it
       if (!currentKeepSet().has(slide)) return; // genuinely supposed to be paused right now
       setPlayback(video, slide === activeSlide && !muted);
+    });
+
+    // A video that's never been fetched before (just-reached while
+    // scrolling forward, as opposed to one you've already seen and is
+    // sitting in the browser's cache from earlier) can run out of
+    // buffered data while it's the one actually on screen -- and at that
+    // exact moment it's also competing for bandwidth with 1-2 pre-played
+    // neighbors that are themselves still downloading. Retrying play()
+    // alone (the pause listener above) doesn't fix that, since the data
+    // still isn't there yet. Pausing the neighbors for as long as the
+    // active video is stalled gives it the bandwidth to catch up;
+    // updatePlayingNeighbors() on recovery puts them back the way they
+    // were (respecting mute/pause state) rather than just blindly
+    // resuming everything.
+    video.addEventListener('waiting', () => {
+      if (slide !== activeSlide) return;
+      document.querySelectorAll('.reel-slide video').forEach((other) => {
+        if (other !== video) other.pause();
+      });
+    });
+    video.addEventListener('playing', () => {
+      if (slide === activeSlide) updatePlayingNeighbors();
     });
 
     // The `poster` attribute above is only guaranteed to show until
@@ -298,6 +321,22 @@
       }
     });
   }
+
+  // Backgrounding the tab or locking the phone shouldn't leave a video
+  // (and its sound) running behind the lock screen -- explicitly pausing
+  // everything here, rather than counting on iOS to do it, is what makes
+  // the pause-recovery listener above safe to have at all: it already
+  // skips recovering a pause while document.hidden is true, so this is
+  // the other half of that, actually stopping playback going in.
+  // Coming back just re-applies whatever's actually supposed to be
+  // playing right now, same as after any other state change.
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      document.querySelectorAll('.reel-slide video').forEach((v) => v.pause());
+    } else {
+      updatePlayingNeighbors();
+    }
+  });
 
   // Decides which slide IS the active one -- wired up immediately, not
   // after the action bars finish loading. threshold 0.5, not something
