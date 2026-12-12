@@ -243,7 +243,7 @@ async function resolveDateTaken(file) {
 // timeout just resolves null, and the caller uploads the original file
 // untouched -- same as today.
 const COMPRESS_SHORT_SIDE = 720;
-const COMPRESS_VIDEO_BITRATE = 2_500_000;
+const COMPRESS_VIDEO_BITRATE = 5_000_000;
 const COMPRESS_TIMEOUT_MS = 120_000;
 
 // Debugging aid for test-compress.html — compressVideo() itself just
@@ -271,11 +271,23 @@ function compressTargetSize(width, height) {
   };
 }
 
-export async function compressVideo(file, onProgress) {
+// bitrate is an optional override, used by pipeline/test-recompress.js to
+// try different targets against real already-uploaded videos without
+// needing to edit this file each time -- the real upload page always
+// calls this with just (file, onProgress), getting COMPRESS_VIDEO_BITRATE.
+export async function compressVideo(file, onProgress, bitrate = COMPRESS_VIDEO_BITRATE) {
   try {
     const input = new Input({ formats: ALL_FORMATS, source: new BlobSource(file) });
     const videoTrack = await input.getPrimaryVideoTrack();
     if (!videoTrack) return null; // no video track to re-encode -- let the caller upload the original
+
+    // Forcing every file up to the target bitrate would actually INFLATE
+    // one that's already more efficient than that (a screen recording, an
+    // already-compressed download, anything not fresh off an iPhone
+    // sensor) -- re-encoding only makes sense when the source is above
+    // the target in the first place.
+    const durationSeconds = await input.computeDuration();
+    if (durationSeconds > 0 && (file.size * 8) / durationSeconds <= bitrate) return null;
 
     const { width, height } = compressTargetSize(await videoTrack.getDisplayWidth(), await videoTrack.getDisplayHeight());
     const output = new Output({ format: new Mp4OutputFormat(), target: new BufferTarget() });
@@ -283,7 +295,7 @@ export async function compressVideo(file, onProgress) {
     const conversion = await Conversion.init({
       input,
       output,
-      video: { width, height, fit: 'contain', quality: new Quality({ bitrate: COMPRESS_VIDEO_BITRATE }) },
+      video: { width, height, fit: 'contain', quality: new Quality({ bitrate }) },
       // audio deliberately left unset -- mediabunny copies the original
       // encoded audio untouched whenever the output container can hold
       // it, which an MP4 container always can for the AAC/ALAC an iPhone

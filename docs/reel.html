@@ -100,8 +100,34 @@
   }
 
   // Global mute state — unmuting one video keeps the rest unmuted too,
-  // matching what people expect from this kind of feed.
-  let muted = true;
+  // matching what people expect from this kind of feed. Starts unmuted:
+  // someone opening Stream wants sound on, not a silent feed they have to
+  // discover a mute badge to escape. Browsers can still refuse an unmuted
+  // autoplay() on a fresh visit with no engagement history yet -- tryPlay()
+  // below catches that and falls back to muted rather than leaving the
+  // video simply not playing.
+  let muted = false;
+
+  // Tracks videos the visitor explicitly paused by tapping, so
+  // updatePlayingNeighbors() doesn't immediately resume them on the next
+  // IntersectionObserver callback. Cleared once a slide leaves the
+  // play-window -- a pause is "for now", not a per-video preference that
+  // should still apply the next time you scroll back to it.
+  const pausedByUser = new WeakSet();
+
+  // Shared by every actual play() call so a blocked unmuted autoplay (no
+  // engagement history yet, or a strict browser policy) falls back to muted
+  // instead of the video just silently not playing.
+  function tryPlay(video) {
+    video.play().catch(() => {
+      if (!video.muted) {
+        video.muted = true;
+        muted = true;
+        document.querySelectorAll('.reel-mute-badge').forEach((b) => { b.textContent = '🔇'; });
+        video.play().catch(() => {});
+      }
+    });
+  }
 
   // The slide currently considered "on screen" -- kept in sync by
   // playObserver below. Tracked here (not just read off the observer
@@ -157,10 +183,27 @@
     muteBadge.textContent = muted ? '🔇' : '🔊';
     slide.appendChild(muteBadge);
 
-    slide.addEventListener('click', () => {
+    // Tapping the badge itself mutes/unmutes (stopPropagation keeps it from
+    // also hitting the slide's own pause/unpause handler below).
+    muteBadge.addEventListener('click', (e) => {
+      e.stopPropagation();
       muted = !muted;
       document.querySelectorAll('.reel-mute-badge').forEach((b) => { b.textContent = muted ? '🔇' : '🔊'; });
       updatePlayingNeighbors(); // re-applies `muted` to whichever slide is actually active -- see its own comment for why not to every slide
+    });
+
+    // Tapping anywhere else on the slide pauses/unpauses it, matching every
+    // other video feed people are used to -- mute lives on the badge now.
+    slide.addEventListener('click', () => {
+      const video = slide.querySelector('video');
+      if (!video.src) return; // nothing loaded yet to pause/play
+      if (video.paused) {
+        pausedByUser.delete(video);
+        tryPlay(video);
+      } else {
+        pausedByUser.add(video);
+        video.pause();
+      }
     });
 
     feed.appendChild(slide);
@@ -230,8 +273,9 @@
       video.muted = slide === activeSlide ? muted : true;
       if (keep.has(slide)) {
         if (!video.src) loadVideo(slide); // safety net for a fast jump past the load zone
-        video.play().catch(() => {});
+        if (!pausedByUser.has(video)) tryPlay(video);
       } else {
+        pausedByUser.delete(video); // leaving the window -- a tap-pause doesn't follow it back
         video.pause();
       }
     });

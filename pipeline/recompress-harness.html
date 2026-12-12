@@ -1,0 +1,23 @@
+<!-- Not shipped to the site -- a local-only harness so test-recompress.js can
+     run the exact same browser compressVideo() code (docs/js/upload-media.js)
+     inside a real headless Chromium via Playwright, driven from the pipeline.
+     Avoids needing R2 CORS or any live-site change just to test compression
+     on videos that are already on the site: everything here talks to the
+     Node script's own local HTTP server, not to R2 or Supabase directly. -->
+<script type="module">
+  import { compressVideo } from './js-proxy/upload-media.js';
+
+  // Exposed for Playwright's page.evaluate() to call directly. Returns only
+  // small metadata -- the actual compressed bytes go back over a plain
+  // fetch POST to the local server (see test-recompress.js), not through
+  // evaluate()'s own return value, which isn't meant for carrying tens of
+  // MB of binary data.
+  window.runCompress = async (id, bitrate) => {
+    const res = await fetch(`/input/${id}`);
+    const blob = await res.blob();
+    const compressed = await compressVideo(blob, undefined, bitrate);
+    if (!compressed) return { ok: false };
+    await fetch(`/output/${id}`, { method: 'POST', body: compressed });
+    return { ok: true, originalSize: blob.size, compressedSize: compressed.size };
+  };
+</script>
