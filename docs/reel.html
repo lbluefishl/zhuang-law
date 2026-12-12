@@ -119,8 +119,19 @@
   // should still apply the next time you scroll back to it.
   const pausedByUser = new WeakSet();
 
+  // `.muted` itself only ever reflects the GLOBAL sound preference, never
+  // the per-slide "is this the one actually on screen" distinction.
+  // Flipping .muted on a video that's already playing turned out to be
+  // exactly what was intermittently pausing it on iOS -- and that's
+  // precisely what used to happen the instant a pre-played neighbor got
+  // promoted to active mid-scroll (muted flips from true to false right
+  // as it crosses the 50% visibility mark). volume has no such effect
+  // and is what actually distinguishes an audible active slide from a
+  // silent pre-played neighbor now; .muted stays constant (matching the
+  // page-wide preference) across that whole transition.
   function setPlayback(video, wantAudible) {
-    video.muted = !wantAudible;
+    video.muted = muted;
+    video.volume = wantAudible ? 1 : 0;
     if (video.paused) video.play().catch(() => {});
   }
 
@@ -300,9 +311,10 @@
   // cost bounded.
   //
   // Only the slide that's genuinely on screen should ever be audible, so a
-  // neighbor played ahead of time stays forced-muted regardless of the
+  // neighbor played ahead of time stays at volume 0 regardless of the
   // global mute toggle -- otherwise its audio would leak in before you've
-  // even scrolled to it.
+  // even scrolled to it. See setPlayback() for why that's volume, not
+  // .muted.
   function updatePlayingNeighbors() {
     if (!activeSlide) return;
     const keep = currentKeepSet();
@@ -313,10 +325,10 @@
       if (keep.has(slide)) {
         if (!video.src) loadVideo(slide); // safety net for a fast jump past the load zone
         if (!pausedByUser.has(video)) setPlayback(video, wantAudible);
-        else video.muted = !wantAudible; // keep the badge's state honest even while paused
+        else video.muted = muted; // paused, but keep .muted honest for whenever it resumes
       } else {
         pausedByUser.delete(video); // leaving the window -- a tap-pause doesn't follow it back
-        video.muted = true;
+        video.muted = muted;
         video.pause();
       }
     });
