@@ -130,6 +130,13 @@
   // observer callback, e.g. right after the mute toggle.
   let activeSlide = null;
 
+  // Shared with the per-video pause listener below, not just
+  // updatePlayingNeighbors() -- both need to know whether a given slide is
+  // currently supposed to be playing.
+  function currentKeepSet() {
+    return new Set([activeSlide?.previousElementSibling, activeSlide, activeSlide?.nextElementSibling].filter(Boolean));
+  }
+
   // Build every slide immediately (synchronous, no network wait) so the
   // feed is scrollable right away — action bars (each one needs 3 DB
   // queries) get attached afterward in parallel, not one slide at a time.
@@ -158,6 +165,20 @@
     video.playsInline = true;
     video.muted = muted;
     slide.appendChild(video);
+
+    // iOS occasionally pauses a video on its own mid-scroll (decoder
+    // resource churn as the active slide changes, a scroll-snap settle
+    // wobble crossing the intersection threshold oddly) even though
+    // nothing here asked for that -- nothing else would notice or
+    // recover, since our own observers only fire on an actual
+    // intersection change, not on the browser quietly dropping playback.
+    // This resumes it immediately as long as it's still supposed to be
+    // playing, rather than leaving it stuck until the next scroll.
+    video.addEventListener('pause', () => {
+      if (pausedByUser.has(video)) return; // the visitor asked for this
+      if (!currentKeepSet().has(slide)) return; // genuinely supposed to be paused right now
+      setPlayback(video, slide === activeSlide && !muted);
+    });
 
     // The `poster` attribute above is only guaranteed to show until
     // playback STARTS, not until a real frame has actually been decoded --
@@ -261,7 +282,7 @@
   // even scrolled to it.
   function updatePlayingNeighbors() {
     if (!activeSlide) return;
-    const keep = new Set([activeSlide.previousElementSibling, activeSlide, activeSlide.nextElementSibling].filter(Boolean));
+    const keep = currentKeepSet();
     document.querySelectorAll('.reel-slide').forEach((slide) => {
       const video = slide.querySelector('video');
       if (!video) return;
