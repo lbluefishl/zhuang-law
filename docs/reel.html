@@ -117,10 +117,15 @@
 
   // Shared by every actual play() call so a blocked unmuted autoplay (no
   // engagement history yet, or a strict browser policy) falls back to muted
-  // instead of the video just silently not playing.
+  // instead of the video just silently not playing. Specifically checking
+  // for NotAllowedError matters here -- play() also rejects with
+  // AbortError whenever a pause() interrupts it moments later (routine
+  // during fast scrolling, with neighbors getting played and paused in
+  // quick succession), and treating THAT as a blocked autoplay used to
+  // flip the whole feed to muted for the rest of the visit over nothing.
   function tryPlay(video) {
-    video.play().catch(() => {
-      if (!video.muted) {
+    video.play().catch((err) => {
+      if (!video.muted && err.name === 'NotAllowedError') {
         video.muted = true;
         muted = true;
         document.querySelectorAll('.reel-mute-badge').forEach((b) => { b.textContent = '🔇'; });
