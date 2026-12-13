@@ -105,7 +105,7 @@
 
   // The slide currently considered "on screen" -- kept in sync by
   // playObserver below. Tracked here (not just read off the observer
-  // entries) because updatePlayingNeighbors() also needs it outside of an
+  // entries) because updateActivePlayback() also needs it outside of an
   // observer callback, e.g. right after the mute toggle.
   let activeSlide = null;
 
@@ -169,7 +169,7 @@
     slide.addEventListener('click', () => {
       muted = !muted;
       document.querySelectorAll('.reel-mute-badge').forEach((b) => { b.textContent = muted ? '🔇' : '🔊'; });
-      updatePlayingNeighbors(); // re-applies `muted` to whichever slide is actually active -- see its own comment for why not to every slide
+      updateActivePlayback(); // re-applies `muted` to whichever slide is actually active -- see its own comment for why not to every slide
     });
 
     feed.appendChild(slide);
@@ -182,7 +182,7 @@
     video.poster = slide.dataset.posterSrc;
     video.loop = true;
     video.playsInline = true;
-    video.muted = true; // updatePlayingNeighbors() below corrects this to the real value immediately -- every path that calls loadVideo() calls that right alongside it
+    video.muted = true; // updateActivePlayback() below corrects this to the real value immediately -- every path that calls loadVideo() calls that right alongside it
     slide.insertBefore(video, slide.firstChild);
     slide.querySelector('.reel-poster').classList.remove('reel-poster-hidden');
     video.addEventListener('playing', () => {
@@ -228,56 +228,51 @@
     }
   }, { rootMargin: '200% 0px 200% 0px' });
 
-  // Keeps the active slide AND its immediate neighbors (one back, one
-  // forward) actually playing, muted, the whole time -- not just the one
-  // on screen. A fresh play() call has its own startup cost (decode has to
-  // actually spin up), which is exactly what read as a lag right at the
-  // moment you scrolled to the next slide even when threshold tuning
-  // (below) moved that moment earlier. Pre-playing the neighbor means it's
-  // already mid-playback by the time you get there -- scrolling just
-  // changes which one you're looking at, not which one just started.
-  // Everything outside this three-slide window stays loaded/buffering
-  // (loadObserver below) but paused, to keep concurrent decode/battery
-  // cost bounded.
-  //
-  // Only the slide that's genuinely on screen should ever be audible, so a
-  // neighbor played ahead of time stays forced-muted regardless of the
-  // global mute toggle -- otherwise its audio would leak in before you've
-  // even scrolled to it.
-  function updatePlayingNeighbors() {
-    if (!activeSlide) return;
-    const keep = new Set([activeSlide.previousElementSibling, activeSlide, activeSlide.nextElementSibling].filter(Boolean));
+  // Keeps ONLY the active slide actually playing -- every other slide
+  // stays paused, even ones right next door that are already loaded and
+  // buffering (loadObserver below still keeps those warm, just not
+  // decoding). This used to pre-play one slide back and one forward too,
+  // purely to avoid play()'s own startup lag showing up as a stutter right
+  // when you scrolled -- but that meant 3 videos genuinely decoding at
+  // once, and tuning how many were merely *loaded* (100% -> 200% -> 450%
+  // rootMargin, then destroying vs. just clearing unloaded elements) never
+  // touched that number. TEMPORARY DIAGNOSTIC: this narrows the *actively
+  // decoding* count down to 1, to test whether that's the real limit
+  // iOS's cap is counting, as opposed to anything about loaded-but-paused
+  // elements. Costs the smooth pre-buffered transition the pre-play trick
+  // existed for -- the newly active video now does have a brief cold
+  // start on every scroll -- which is an accepted, known side effect of
+  // this experiment, not a new bug.
+  function updateActivePlayback() {
     document.querySelectorAll('.reel-slide').forEach((slide) => {
-      if (!keep.has(slide)) {
-        slide.querySelector('video')?.pause();
-        return;
+      if (slide !== activeSlide) slide.querySelector('video')?.pause();
+    });
+    if (!activeSlide) return;
+    loadVideo(activeSlide); // safety net for a fast jump past the load zone -- no-ops if already loaded
+    const video = activeSlide.querySelector('video');
+    video.muted = muted;
+    video.play().catch((err) => {
+      // A fresh video can get its unmuted autoplay refused outright
+      // even with the page's sound preference already on -- there's
+      // no gesture backing THIS particular video specifically, which
+      // is all iOS actually checks. It's still paused at this point
+      // (the rejected call never started it), so falling back to a
+      // muted play here is safe and just keeps it moving instead of
+      // leaving it stuck until a tap happens to catch it in a muted
+      // state. Checking for NotAllowedError specifically matters --
+      // play() also rejects with AbortError when a pause() interrupts
+      // it moments later, which isn't the same thing at all.
+      if (!video.muted && err.name === 'NotAllowedError') {
+        video.muted = true;
+        // Deliberately not trying to unmute this once it's playing --
+        // flipping .muted on an already-playing video is exactly what
+        // caused the pausing/stuttering mess from earlier today, so
+        // this stays muted until the next real tap. Just making the
+        // badge honest about it instead of leaving it claiming
+        // unmuted for a video that demonstrably isn't.
+        activeSlide.querySelector('.reel-mute-badge').textContent = '🔇';
+        video.play().catch(() => {});
       }
-      loadVideo(slide); // safety net for a fast jump past the load zone -- no-ops if already loaded
-      const video = slide.querySelector('video');
-      video.muted = slide === activeSlide ? muted : true;
-      video.play().catch((err) => {
-        // A fresh video can get its unmuted autoplay refused outright
-        // even with the page's sound preference already on -- there's
-        // no gesture backing THIS particular video specifically, which
-        // is all iOS actually checks. It's still paused at this point
-        // (the rejected call never started it), so falling back to a
-        // muted play here is safe and just keeps it moving instead of
-        // leaving it stuck until a tap happens to catch it in a muted
-        // state. Checking for NotAllowedError specifically matters --
-        // play() also rejects with AbortError when a pause() interrupts
-        // it moments later, which isn't the same thing at all.
-        if (!video.muted && err.name === 'NotAllowedError') {
-          video.muted = true;
-          // Deliberately not trying to unmute this once it's playing --
-          // flipping .muted on an already-playing video is exactly what
-          // caused the pausing/stuttering mess from earlier today, so
-          // this stays muted until the next real tap. Just making the
-          // badge honest about it instead of leaving it claiming
-          // unmuted for a video that demonstrably isn't.
-          slide.querySelector('.reel-mute-badge').textContent = '🔇';
-          video.play().catch(() => {});
-        }
-      });
     });
   }
 
@@ -293,7 +288,7 @@
     for (const entry of entries) {
       if (entry.isIntersecting) activeSlide = entry.target;
     }
-    updatePlayingNeighbors();
+    updateActivePlayback();
   }, { threshold: 0.5 });
 
   document.querySelectorAll('.reel-slide').forEach((slide) => {
@@ -330,10 +325,10 @@
         // activeSlide would otherwise keep pointing at a now-detached node
         // -- clearing it just leaves nothing playing until the next
         // scroll/intersection naturally picks a new active slide, rather
-        // than updatePlayingNeighbors() operating on a removed element.
+        // than updateActivePlayback() operating on a removed element.
         if (activeSlide === slide) {
           activeSlide = null;
-          updatePlayingNeighbors();
+          updateActivePlayback();
         }
       },
     });
