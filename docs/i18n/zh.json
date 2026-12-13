@@ -98,7 +98,8 @@
   },
   "reel": {
     "loading": "加载中…",
-    "empty": "还没有视频。"
+    "empty": "还没有视频。",
+    "next_page": "下一页 ▶"
   },
   "cats": {
     "title": "Fiyero & Satine",

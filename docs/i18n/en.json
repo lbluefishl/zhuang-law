@@ -98,7 +98,8 @@
   },
   "reel": {
     "loading": "Loading…",
-    "empty": "No videos yet."
+    "empty": "No videos yet.",
+    "next_page": "Next ▶"
   },
   "cats": {
     "title": "Fiyero & Satine",

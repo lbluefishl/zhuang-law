@@ -82,7 +82,32 @@
   });
   let activeBarForCount = null;
 
-  const videos = await loadReelVideos(supabaseClient);
+  // Reel is paginated across real page navigations (not an in-page "load
+  // more") -- a `?page=N&seed=S` URL, with a Next link at the bottom of
+  // each page navigating to the next one. The point of a real navigation
+  // rather than appending more slides to the same document is that it's
+  // the one thing guaranteed to make iOS Safari actually release whatever
+  // it's holding onto from this page's videos -- destroying unused <video>
+  // elements and limiting how many play at once (see loadVideo/
+  // updateActivePlayback below) were both tried already and neither broke
+  // the recurring pause/audio-loss pattern this is meant to fix, which
+  // suggests it's tied to the page's lifetime itself, not to anything
+  // visible/cleanable from within a single document.
+  //
+  // `seed` makes the underlying shuffle deterministic (see loadReelVideos)
+  // so page 2 resumes exactly where page 1 left off instead of
+  // re-randomizing into a different, possibly overlapping set -- the very
+  // first page has no seed yet, so one gets generated and carried forward
+  // from here into the Next link below.
+  const PAGE_SIZE = 15;
+  const params = new URLSearchParams(location.search);
+  const page = Math.max(1, parseInt(params.get('page'), 10) || 1);
+  const seedParam = params.get('seed');
+  const { videos: allVideos, seed } = await loadReelVideos(supabaseClient, {
+    seed: seedParam !== null ? Number(seedParam) : undefined,
+  });
+  const videos = allVideos.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+  const hasNextPage = page * PAGE_SIZE < allVideos.length;
 
   if (videos.length === 0) {
     status.remove();
@@ -175,7 +200,26 @@
     feed.appendChild(slide);
   }
 
+  // The last thing in the feed when there's more to see -- a real link,
+  // not a button that appends more slides in place, for the reason given
+  // in the pagination comment above. Shares the .reel-slide layout rules
+  // (full-height, scroll-snap-align) so it sits naturally as the final
+  // snap position, but deliberately isn't ALSO a video slide (no
+  // dataset.videoSrc), which is what loadVideo()/updateActivePlayback()
+  // below check for before treating a slide as having a video to manage.
+  if (hasNextPage) {
+    const next = document.createElement('a');
+    next.className = 'reel-slide reel-next-slide';
+    next.href = `reel.html?seed=${seed}&page=${page + 1}`;
+    const label = document.createElement('span');
+    label.className = 'reel-next-label';
+    label.textContent = t(dict, 'reel.next_page');
+    next.appendChild(label);
+    feed.appendChild(next);
+  }
+
   function loadVideo(slide) {
+    if (!slide.dataset.videoSrc) return; // the trailing "next page" slide isn't a real video slide
     if (slide.querySelector('video')) return; // already loaded
     const video = document.createElement('video');
     video.src = slide.dataset.videoSrc;
@@ -250,6 +294,7 @@
     if (!activeSlide) return;
     loadVideo(activeSlide); // safety net for a fast jump past the load zone -- no-ops if already loaded
     const video = activeSlide.querySelector('video');
+    if (!video) return; // the trailing "next page" slide has no video of its own
     video.muted = muted;
     video.play().catch((err) => {
       // A fresh video can get its unmuted autoplay refused outright

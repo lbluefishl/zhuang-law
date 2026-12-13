@@ -98,7 +98,8 @@
   },
   "reel": {
     "loading": "載入緊…",
-    "empty": "仲未有片。"
+    "empty": "仲未有片。",
+    "next_page": "下一頁 ▶"
   },
   "cats": {
     "title": "Fiyero & Satine",

@@ -69,6 +69,24 @@
   background: var(--bg);
 }
 
+/* The trailing "next page" slide (see reel.html) -- same box as a video
+   slide (full-height, flex-centered, snaps the same way) but it's a plain
+   link, not a video, so it needs its own look. The pill styling below goes
+   on the label span inside it, not the slide-sized link itself, which
+   would otherwise turn the whole full-height box into one giant rounded
+   shape instead of a normal-looking button centered within it. */
+.reel-next-slide {
+  color: #fff;
+  text-decoration: none;
+}
+
+.reel-next-label {
+  font-size: 1.2rem;
+  padding: 14px 32px;
+  border: 2px solid rgba(255, 255, 255, 0.6);
+  border-radius: 999px;
+}
+
 .reel-mute-badge {
   position: absolute;
   top: 14px;
