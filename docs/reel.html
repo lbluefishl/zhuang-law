@@ -190,24 +190,28 @@
   // rootMargin extends the trigger zone well past the actual viewport in
   // both directions, so a slide loads before it's about to be scrolled
   // into view and only unloads once it's genuinely well out of the way.
-  // ~1 screen each direction (~3 slides live at once, matching the
-  // prev/active/next window updatePlayingNeighbors below actually plays)
-  // -- this was 200% (~5 slides live), then 400% (~9) before that, each
-  // narrowed down after turning out to be the cause of a real problem:
-  // 400% caused inconsistent multi-second stalls (too many simultaneous
-  // in-flight downloads competing for bandwidth), and 200% turned out to
-  // still be wide enough that iOS's hard cap on concurrently
-  // loaded/decoded <video> elements was getting hit on a predictable
-  // cycle (every ~4th video silently losing audio or pausing) -- the 2
-  // slides that were loaded but NOT one of the 3 actually playing were
-  // exactly the overhead pushing past that cap. Revisit upward only if
-  // load delays start reappearing on fast scrolling instead.
+  // TEMPORARY DIAGNOSTIC VALUE -- see below. Normal history: this was
+  // 400% (~9 slides live), narrowed to 200% (~5) after that turned out to
+  // cause inconsistent multi-second stalls (too many simultaneous
+  // in-flight downloads competing for bandwidth), then narrowed again to
+  // 100% (~3, matching the prev/active/next window updatePlayingNeighbors
+  // below actually plays) on the theory that iOS's hard cap on
+  // concurrently loaded/decoded <video> elements was being hit by the
+  // extra loaded-but-not-playing slides on a predictable cycle (every
+  // ~4th video silently losing audio or pausing). That narrowing alone
+  // didn't change the cycle, which rules out "too many loaded slides" as
+  // the cause by itself -- now deliberately going the OTHER direction
+  // (~450%, ~10 slides live) to see whether the pattern changes, gets
+  // worse, or stays exactly the same, which should narrow down whether
+  // this window is involved at all. Expect bandwidth-contention stalls
+  // to come back at this width -- that's a known, accepted side effect
+  // of the experiment, not a new bug.
   const loadObserver = new IntersectionObserver((entries) => {
     for (const entry of entries) {
       if (entry.isIntersecting) loadVideo(entry.target);
       else unloadVideo(entry.target);
     }
-  }, { rootMargin: '100% 0px 100% 0px' });
+  }, { rootMargin: '450% 0px 450% 0px' });
 
   // Keeps the active slide AND its immediate neighbors (one back, one
   // forward) actually playing, muted, the whole time -- not just the one
