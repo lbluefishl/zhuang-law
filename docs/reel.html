@@ -100,53 +100,14 @@
   }
 
   // Global mute state — unmuting one video keeps the rest unmuted too,
-  // matching what people expect from this kind of feed. Starts muted:
-  // a fresh autoplay call that's already unmuted gets flatly refused on
-  // iOS without a prior gesture on the page, no matter how the rejection
-  // is handled afterward -- tried getting sound on by default around
-  // this (start muted, unmute right after playback takes hold) and it
-  // made autoplay noticeably less reliable in practice, including for
-  // the very first video, which isn't an acceptable trade for a feed
-  // that's supposed to just start playing. Once the visitor taps the
-  // mute badge once, every later video autoplays unmuted from the start
-  // with no issue -- same one-tap-per-visit behavior as before today.
+  // matching what people expect from this kind of feed.
   let muted = true;
-
-  // Tracks videos the visitor explicitly paused by tapping, so
-  // updatePlayingNeighbors() doesn't immediately resume them on the next
-  // IntersectionObserver callback. Cleared once a slide leaves the
-  // play-window -- a pause is "for now", not a per-video preference that
-  // should still apply the next time you scroll back to it.
-  const pausedByUser = new WeakSet();
-
-  // `.muted` itself only ever reflects the GLOBAL sound preference, never
-  // the per-slide "is this the one actually on screen" distinction.
-  // Flipping .muted on a video that's already playing turned out to be
-  // exactly what was intermittently pausing it on iOS -- and that's
-  // precisely what used to happen the instant a pre-played neighbor got
-  // promoted to active mid-scroll (muted flips from true to false right
-  // as it crosses the 50% visibility mark). volume has no such effect
-  // and is what actually distinguishes an audible active slide from a
-  // silent pre-played neighbor now; .muted stays constant (matching the
-  // page-wide preference) across that whole transition.
-  function setPlayback(video, wantAudible) {
-    video.muted = muted;
-    video.volume = wantAudible ? 1 : 0;
-    if (video.paused) video.play().catch(() => {});
-  }
 
   // The slide currently considered "on screen" -- kept in sync by
   // playObserver below. Tracked here (not just read off the observer
   // entries) because updatePlayingNeighbors() also needs it outside of an
   // observer callback, e.g. right after the mute toggle.
   let activeSlide = null;
-
-  // Shared with the per-video pause listener below, not just
-  // updatePlayingNeighbors() -- both need to know whether a given slide is
-  // currently supposed to be playing.
-  function currentKeepSet() {
-    return new Set([activeSlide?.previousElementSibling, activeSlide, activeSlide?.nextElementSibling].filter(Boolean));
-  }
 
   // Build every slide immediately (synchronous, no network wait) so the
   // feed is scrollable right away — action bars (each one needs 3 DB
@@ -177,43 +138,6 @@
     video.muted = muted;
     slide.appendChild(video);
 
-    // iOS occasionally pauses a video on its own mid-scroll (decoder
-    // resource churn as the active slide changes, a scroll-snap settle
-    // wobble crossing the intersection threshold oddly) even though
-    // nothing here asked for that -- nothing else would notice or
-    // recover, since our own observers only fire on an actual
-    // intersection change, not on the browser quietly dropping playback.
-    // This resumes it immediately as long as it's still supposed to be
-    // playing, rather than leaving it stuck until the next scroll.
-    video.addEventListener('pause', () => {
-      if (pausedByUser.has(video)) return; // the visitor asked for this
-      if (document.hidden) return; // backgrounded/locked -- a real pause, never fight it
-      if (!currentKeepSet().has(slide)) return; // genuinely supposed to be paused right now
-      setPlayback(video, slide === activeSlide && !muted);
-    });
-
-    // A video that's never been fetched before (just-reached while
-    // scrolling forward, as opposed to one you've already seen and is
-    // sitting in the browser's cache from earlier) can run out of
-    // buffered data while it's the one actually on screen -- and at that
-    // exact moment it's also competing for bandwidth with 1-2 pre-played
-    // neighbors that are themselves still downloading. Retrying play()
-    // alone (the pause listener above) doesn't fix that, since the data
-    // still isn't there yet. Pausing the neighbors for as long as the
-    // active video is stalled gives it the bandwidth to catch up;
-    // updatePlayingNeighbors() on recovery puts them back the way they
-    // were (respecting mute/pause state) rather than just blindly
-    // resuming everything.
-    video.addEventListener('waiting', () => {
-      if (slide !== activeSlide) return;
-      document.querySelectorAll('.reel-slide video').forEach((other) => {
-        if (other !== video) other.pause();
-      });
-    });
-    video.addEventListener('playing', () => {
-      if (slide === activeSlide) updatePlayingNeighbors();
-    });
-
     // The `poster` attribute above is only guaranteed to show until
     // playback STARTS, not until a real frame has actually been decoded --
     // on a slow connection there's a real gap where the poster's already
@@ -233,27 +157,10 @@
     muteBadge.textContent = muted ? '🔇' : '🔊';
     slide.appendChild(muteBadge);
 
-    // Tapping the badge itself mutes/unmutes (stopPropagation keeps it from
-    // also hitting the slide's own pause/unpause handler below).
-    muteBadge.addEventListener('click', (e) => {
-      e.stopPropagation();
+    slide.addEventListener('click', () => {
       muted = !muted;
       document.querySelectorAll('.reel-mute-badge').forEach((b) => { b.textContent = muted ? '🔇' : '🔊'; });
       updatePlayingNeighbors(); // re-applies `muted` to whichever slide is actually active -- see its own comment for why not to every slide
-    });
-
-    // Tapping anywhere else on the slide pauses/unpauses it, matching every
-    // other video feed people are used to -- mute lives on the badge now.
-    slide.addEventListener('click', () => {
-      const video = slide.querySelector('video');
-      if (!video.src) return; // nothing loaded yet to pause/play
-      if (video.paused) {
-        pausedByUser.delete(video);
-        setPlayback(video, slide === activeSlide && !muted);
-      } else {
-        pausedByUser.add(video);
-        video.pause();
-      }
     });
 
     feed.appendChild(slide);
@@ -311,44 +218,24 @@
   // cost bounded.
   //
   // Only the slide that's genuinely on screen should ever be audible, so a
-  // neighbor played ahead of time stays at volume 0 regardless of the
+  // neighbor played ahead of time stays forced-muted regardless of the
   // global mute toggle -- otherwise its audio would leak in before you've
-  // even scrolled to it. See setPlayback() for why that's volume, not
-  // .muted.
+  // even scrolled to it.
   function updatePlayingNeighbors() {
     if (!activeSlide) return;
-    const keep = currentKeepSet();
+    const keep = new Set([activeSlide.previousElementSibling, activeSlide, activeSlide.nextElementSibling].filter(Boolean));
     document.querySelectorAll('.reel-slide').forEach((slide) => {
       const video = slide.querySelector('video');
       if (!video) return;
-      const wantAudible = slide === activeSlide && !muted;
+      video.muted = slide === activeSlide ? muted : true;
       if (keep.has(slide)) {
         if (!video.src) loadVideo(slide); // safety net for a fast jump past the load zone
-        if (!pausedByUser.has(video)) setPlayback(video, wantAudible);
-        else video.muted = muted; // paused, but keep .muted honest for whenever it resumes
+        video.play().catch(() => {});
       } else {
-        pausedByUser.delete(video); // leaving the window -- a tap-pause doesn't follow it back
-        video.muted = muted;
         video.pause();
       }
     });
   }
-
-  // Backgrounding the tab or locking the phone shouldn't leave a video
-  // (and its sound) running behind the lock screen -- explicitly pausing
-  // everything here, rather than counting on iOS to do it, is what makes
-  // the pause-recovery listener above safe to have at all: it already
-  // skips recovering a pause while document.hidden is true, so this is
-  // the other half of that, actually stopping playback going in.
-  // Coming back just re-applies whatever's actually supposed to be
-  // playing right now, same as after any other state change.
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden) {
-      document.querySelectorAll('.reel-slide video').forEach((v) => v.pause());
-    } else {
-      updatePlayingNeighbors();
-    }
-  });
 
   // Decides which slide IS the active one -- wired up immediately, not
   // after the action bars finish loading. threshold 0.5, not something
