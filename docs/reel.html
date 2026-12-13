@@ -233,6 +233,23 @@
       slide.querySelector('.reel-poster').classList.add('reel-poster-hidden');
       if (slide === feed.firstElementChild) removeLoadingOverlay();
     }, { once: true });
+
+    // Self-healing watchdog: if THIS slide is still the one that's supposed
+    // to be playing and it gets paused anyway, resume it immediately.
+    // Mobile Safari's address bar collapses while scrolling and animates
+    // back once you stop -- that resize can make the IntersectionObserver
+    // below briefly report this slide's visible ratio dipping under the
+    // 0.5 threshold even though you never actually scrolled away from it,
+    // which reads as a real false-alarm pause from updateActivePlayback().
+    // Checking `slide === activeSlide` is what keeps this from fighting a
+    // deliberate pause (a neighbor being stopped, this slide scrolling
+    // away for real, or this slide getting deleted) -- those all update
+    // activeSlide (or null it out) before this listener's task runs, so it
+    // sees a mismatch and does nothing. `document.hidden` keeps it from
+    // resuming playback behind a locked screen or a backgrounded tab.
+    video.addEventListener('pause', () => {
+      if (slide === activeSlide && !document.hidden) video.play().catch(() => {});
+    });
   }
 
   function unloadVideo(slide) {
