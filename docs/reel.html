@@ -190,20 +190,24 @@
   // rootMargin extends the trigger zone well past the actual viewport in
   // both directions, so a slide loads before it's about to be scrolled
   // into view and only unloads once it's genuinely well out of the way.
-  // ~2 screens each direction (~5 slides live at once) -- this was 400%
-  // (~9 slides live) until it turned out to be the actual cause of
-  // inconsistent multi-second stalls on the very next video: that many
-  // simultaneous in-flight video downloads compete for the same bandwidth,
-  // so which one actually finishes buffering first ends up fairly
-  // arbitrary. Narrower concentrates bandwidth on the slides actually
-  // about to be reached; revisit upward only if load delays start
-  // reappearing on fast scrolling instead.
+  // ~1 screen each direction (~3 slides live at once, matching the
+  // prev/active/next window updatePlayingNeighbors below actually plays)
+  // -- this was 200% (~5 slides live), then 400% (~9) before that, each
+  // narrowed down after turning out to be the cause of a real problem:
+  // 400% caused inconsistent multi-second stalls (too many simultaneous
+  // in-flight downloads competing for bandwidth), and 200% turned out to
+  // still be wide enough that iOS's hard cap on concurrently
+  // loaded/decoded <video> elements was getting hit on a predictable
+  // cycle (every ~4th video silently losing audio or pausing) -- the 2
+  // slides that were loaded but NOT one of the 3 actually playing were
+  // exactly the overhead pushing past that cap. Revisit upward only if
+  // load delays start reappearing on fast scrolling instead.
   const loadObserver = new IntersectionObserver((entries) => {
     for (const entry of entries) {
       if (entry.isIntersecting) loadVideo(entry.target);
       else unloadVideo(entry.target);
     }
-  }, { rootMargin: '200% 0px 200% 0px' });
+  }, { rootMargin: '100% 0px 100% 0px' });
 
   // Keeps the active slide AND its immediate neighbors (one back, one
   // forward) actually playing, muted, the whole time -- not just the one
@@ -243,6 +247,13 @@
           // it moments later, which isn't the same thing at all.
           if (!video.muted && err.name === 'NotAllowedError') {
             video.muted = true;
+            // Deliberately not trying to unmute this once it's playing --
+            // flipping .muted on an already-playing video is exactly what
+            // caused the pausing/stuttering mess from earlier today, so
+            // this stays muted until the next real tap. Just making the
+            // badge honest about it instead of leaving it claiming
+            // unmuted for a video that demonstrably isn't.
+            slide.querySelector('.reel-mute-badge').textContent = '🔇';
             video.play().catch(() => {});
           }
         });
