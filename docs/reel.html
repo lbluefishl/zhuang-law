@@ -230,7 +230,22 @@
       video.muted = slide === activeSlide ? muted : true;
       if (keep.has(slide)) {
         if (!video.src) loadVideo(slide); // safety net for a fast jump past the load zone
-        video.play().catch(() => {});
+        video.play().catch((err) => {
+          // A fresh video can get its unmuted autoplay refused outright
+          // even with the page's sound preference already on -- there's
+          // no gesture backing THIS particular video specifically, which
+          // is all iOS actually checks. It's still paused at this point
+          // (the rejected call never started it), so falling back to a
+          // muted play here is safe and just keeps it moving instead of
+          // leaving it stuck until a tap happens to catch it in a muted
+          // state. Checking for NotAllowedError specifically matters --
+          // play() also rejects with AbortError when a pause() interrupts
+          // it moments later, which isn't the same thing at all.
+          if (!video.muted && err.name === 'NotAllowedError') {
+            video.muted = true;
+            video.play().catch(() => {});
+          }
+        });
       } else {
         video.pause();
       }
