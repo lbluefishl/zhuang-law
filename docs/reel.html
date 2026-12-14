@@ -341,32 +341,6 @@
     playObserver.observe(slide);
   });
 
-  // TEMPORARY DIAGNOSTIC: the actual bug all of today's playback changes
-  // were chasing was never the video pausing -- it keeps right on playing,
-  // the badge keeps showing unmuted, but the audio itself silently drops
-  // out after a while, and a manual tap on the mute badge (toggling
-  // .muted off and back on) brings it right back. It tracks wall-clock
-  // idle time, not scroll count or video count -- scrolling fast enough
-  // to never pause between videos avoids it entirely, but lingering on
-  // one video without touching the screen triggers it almost immediately.
-  // That shape fits an iOS audio-session policy silently revoking a video's
-  // right to make sound after enough time without a fresh touch, separate
-  // from whatever actually keeps the video itself playing.
-  //
-  // This does automatically, on a timer, exactly what a manual tap was
-  // already found to fix -- toggle the active video's `.muted` off and
-  // immediately back on -- before the silence has a chance to actually
-  // happen, rather than waiting for a real tap to recover from it. If
-  // idle time truly is the trigger, resetting it every few seconds this
-  // way should stop the silence from occurring at all.
-  setInterval(() => {
-    if (!activeSlide || document.hidden || muted) return;
-    const video = activeSlide.querySelector('video');
-    if (!video || video.paused || video.muted) return;
-    video.muted = true;
-    setTimeout(() => { video.muted = false; }, 50);
-  }, 5000);
-
   // Belt-and-suspenders fallback for removeLoadingOverlay() (defined up
   // near activeSlide, called from loadVideo()'s 'playing' listener) --
   // observing every slide just above already set the first one loading.
