@@ -1,0 +1,141 @@
+<title>Feed test G</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<link rel="stylesheet" href="css/style.css">
+
+<!-- Throwaway diagnostic page -- see test-feed-a.html for the full
+     explanation of this set.
+
+     TIER G -- same shape as tier F (snap scroll, single-active-video
+     playback, badge toggle) but every slide's <video> is created
+     immediately in the build loop, like tier C, instead of lazily via an
+     IntersectionObserver as a slide gets close (that's what F did, and F
+     still lost audio on the real test). New theory: a <video> element
+     created AFTER the page's one real unmute tap never inherits whatever
+     trust that tap granted -- only elements that already existed AT THE
+     MOMENT of the tap seem to benefit, which is why tier C (all ten
+     created at page load, long before any tap) never had a problem while
+     F (new elements still being created well after the tap, every time
+     you scroll into new territory) kept muting "after a while" as you
+     scrolled past where it had already preloaded up to. The mute-toggle
+     click handler here also sets `.muted` on every already-loaded video
+     directly, not just the active one, same as tiers B/C. -->
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; }
+  .feed {
+    height: 100vh;
+    overflow-y: scroll;
+    scroll-snap-type: y mandatory;
+  }
+  .slide {
+    position: relative;
+    height: 100vh;
+    scroll-snap-align: start;
+    scroll-snap-stop: always;
+    background: #000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .slide video { max-width: 100%; max-height: 100%; }
+  .poster { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+  .poster-hidden { opacity: 0; }
+  .badge {
+    position: absolute; top: 14px; right: 14px; z-index: 5; width: 36px; height: 36px;
+    border-radius: 50%; background: rgba(0,0,0,.45); color: #fff;
+    display: flex; align-items: center; justify-content: center; font-size: 1.1rem;
+  }
+  .hint {
+    position: fixed; top: 0; left: 0; right: 0; z-index: 5; color: #fff;
+    background: rgba(0,0,0,.6); padding: 8px 12px; font-size: 0.85rem; margin: 0;
+  }
+</style>
+<p class="hint">Tier G: every video element created up front, like C, but
+  with single-active-video playback like D/F. Scroll slowly, linger, then
+  move on, well past where tier F started failing.</p>
+<div class="feed" id="feed"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.0/dist/umd/supabase.js"></script>
+<script type="module">
+  import { supabaseClient, R2_PUBLIC_URL } from './js/supabase-client.js';
+  import { requireAuth } from './js/auth-guard.js';
+
+  await requireAuth();
+
+  const { data: videos } = await supabaseClient
+    .from('media')
+    .select('id, r2_key, thumb_key')
+    .eq('media_type', 'video')
+    .eq('is_live_photo_video', false)
+    .limit(10);
+
+  let muted = false;
+  let activeSlide = null;
+  const feed = document.getElementById('feed');
+
+  function loadVideo(slide) {
+    if (slide.querySelector('video')) return;
+    const video = document.createElement('video');
+    video.src = slide.dataset.videoSrc;
+    video.poster = slide.dataset.posterSrc;
+    video.loop = true;
+    video.playsInline = true;
+    video.muted = muted;
+    slide.insertBefore(video, slide.firstChild);
+    slide.querySelector('.poster').classList.remove('poster-hidden');
+    video.addEventListener('playing', () => {
+      slide.querySelector('.poster').classList.add('poster-hidden');
+    }, { once: true });
+  }
+
+  for (const item of videos) {
+    const slide = document.createElement('div');
+    slide.className = 'slide';
+    slide.dataset.videoSrc = `${R2_PUBLIC_URL}/${item.r2_key}`;
+    slide.dataset.posterSrc = `${R2_PUBLIC_URL}/${item.thumb_key}`;
+
+    const poster = document.createElement('img');
+    poster.className = 'poster';
+    poster.src = slide.dataset.posterSrc;
+    slide.appendChild(poster);
+
+    const badge = document.createElement('div');
+    badge.className = 'badge';
+    badge.textContent = muted ? '🔇' : '🔊';
+    slide.addEventListener('click', () => {
+      muted = !muted;
+      document.querySelectorAll('.badge').forEach((b) => { b.textContent = muted ? '🔇' : '🔊'; });
+      document.querySelectorAll('.slide video').forEach((v) => { v.muted = muted; });
+    });
+    slide.appendChild(badge);
+
+    feed.appendChild(slide);
+    loadVideo(slide);
+  }
+
+  function updateActivePlayback() {
+    document.querySelectorAll('.slide').forEach((slide) => {
+      if (slide !== activeSlide) slide.querySelector('video')?.pause();
+    });
+    if (!activeSlide) return;
+    const video = activeSlide.querySelector('video');
+    if (!video) return;
+    video.muted = muted;
+    video.play().catch((err) => {
+      if (!video.muted && err.name === 'NotAllowedError') {
+        video.muted = true;
+        activeSlide.querySelector('.badge').textContent = '🔇';
+        video.play().catch(() => {});
+      }
+    });
+  }
+
+  const playObserver = new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      if (entry.isIntersecting) activeSlide = entry.target;
+    }
+    updateActivePlayback();
+  }, { threshold: 0.5 });
+
+  document.querySelectorAll('.slide').forEach((slide) => playObserver.observe(slide));
+</script>

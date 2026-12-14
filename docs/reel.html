@@ -136,12 +136,9 @@
 
   // The loading overlay (see the <p id="status"> markup above) comes off
   // the instant the very first slide's video actually starts playing --
-  // loadVideo() below calls this directly once that happens. Can't just
-  // query for that first <video> element and attach a listener to it up
-  // front the way this used to work: the element doesn't exist yet at that
-  // point, since it's now created lazily (see the build loop and
-  // loadObserver comments below), so there'd be nothing to attach to.
-  // Capped at 4s so a slow/broken connection never traps someone behind it.
+  // loadVideo() below attaches that listener itself as each slide's
+  // <video> gets created in the build loop. Capped at 4s so a slow/broken
+  // connection never traps someone behind it.
   let overlayRemoved = false;
   function removeLoadingOverlay() {
     if (overlayRemoved) return;
@@ -156,16 +153,24 @@
   // several seconds to even finish appearing, which defeats the point of a
   // feed that's supposed to feel instant.
   //
-  // No <video> element gets created here at all -- just the two URLs it'll
-  // need, stashed on the slide itself. loadVideo() below creates a real
-  // <video> lazily as a slide gets close, and -- unlike an earlier version
-  // of this -- never tears it down again afterward (see loadObserver's
-  // comment for why). Giving every slide a permanent element from the very
-  // start of the page, with no lazy loading at all, once made iOS Safari
-  // evict and re-fetch earlier ones once there were too many loaded at
-  // once; staying lazy here (just not destroying what's already loaded)
-  // keeps that bounded without reintroducing the muting that destroying
-  // caused.
+  // Every slide gets its real <video> element right here, immediately --
+  // not lazily once it scrolls close. That used to be lazy (and, before
+  // that, outright destroyed and recreated on every scroll -- see git
+  // history on this file for both), chasing a DIFFERENT problem: giving
+  // every slide in an UNPAGINATED, unbounded-length reel a permanent
+  // element up front once made iOS Safari evict and re-fetch earlier ones
+  // once there were too many loaded at once. But lazy creation turned out
+  // to have its own cost: a <video> element that's created AFTER the
+  // page's one real unmute tap never seems to inherit whatever trust that
+  // tap granted, so its own first unmuted play() -- even with `.muted` set
+  // correctly from the start and never toggled, even with its `src` never
+  // reloaded -- still gets silently refused, which is exactly the "works
+  // for a few scrolls, then starts muting" pattern this kept producing.
+  // Creating every element up front sidesteps that: there's no "created
+  // after the gesture" case left, since nothing is created after it.
+  // Pagination (PAGE_SIZE above) is what actually keeps this safe now --
+  // at most 15 real elements per page, the same order of magnitude as the
+  // 10-video test page that ran into no loading trouble at all.
   for (const item of videos) {
     const slide = document.createElement('div');
     slide.className = 'reel-slide';
@@ -173,13 +178,10 @@
     slide.dataset.videoSrc = `${R2_PUBLIC_URL}/${item.r2_key}`;
     slide.dataset.posterSrc = `${R2_PUBLIC_URL}/${item.thumb_key}`;
 
-    // Shows whenever this slide doesn't have a real, playing <video> --
-    // i.e. almost always, since that's only ever true for the handful of
-    // slides nearest the current scroll position. Also covers the moment
-    // right after a fresh <video> gets a src but before its first real
-    // frame is actually painted (a plain `poster` attribute on the <video>
-    // itself is only guaranteed to show until playback STARTS, not until a
-    // frame's actually decoded, which is the black-flash gap this closes).
+    // Shows until this slide's <video> actually starts painting real
+    // frames -- a plain `poster` attribute on the <video> itself is only
+    // guaranteed to show until playback STARTS, not until a frame's
+    // actually decoded, which is the black-flash gap this closes.
     const poster = document.createElement('img');
     poster.className = 'reel-poster';
     poster.src = slide.dataset.posterSrc;
@@ -194,10 +196,14 @@
     slide.addEventListener('click', () => {
       muted = !muted;
       document.querySelectorAll('.reel-mute-badge').forEach((b) => { b.textContent = muted ? '🔇' : '🔊'; });
-      updateActivePlayback(); // re-applies `muted` to whichever slide is actually active -- see its own comment for why not to every slide
+      // Every loaded video's `.muted` gets set directly here, not just the
+      // active one -- matching the one real tap being what's trusted, for
+      // every element that already exists at the moment it happens.
+      document.querySelectorAll('.reel-slide video').forEach((v) => { v.muted = muted; });
     });
 
     feed.appendChild(slide);
+    loadVideo(slide);
   }
 
   // The last thing in the feed when there's more to see -- a real link,
@@ -245,42 +251,14 @@
     }, { once: true });
   }
 
-  // Lazily creates each slide's <video> once it's getting close (rootMargin
-  // extends the trigger zone well past the actual viewport), but -- this is
-  // the important part -- never tears one down again afterward. Confirmed
-  // via a set of isolated test pages (test-feed-a..e.html): iOS revokes a
-  // <video> element's unmuted-autoplay trust the moment its media resource
-  // gets reloaded, whether that's a brand new element replacing the old one
-  // or the same element handed a new `src` -- which is exactly what the
-  // previous destroy-and-recreate-on-scroll design did to every slide, over
-  // and over, and why the active video so often came back muted right after
-  // a scroll. Once a <video>'s `src` is set ONCE and never touched again,
-  // the trust holds for the rest of the page's life, no matter how many
-  // times it's paused/played/scrolled past -- confirmed by the two test
-  // tiers that kept every element permanently in the DOM from page load,
-  // neither of which ever lost audio.
-  //
-  // The original reason recycling existed (iOS stalling on loading too many
-  // concurrently buffered videos over a long scroll) was a real but
-  // DIFFERENT problem than this one -- and pagination (PAGE_SIZE above)
-  // already bounds that: each page only ever has 15 slides' worth of
-  // elements alive at once, which is the same order of magnitude as the
-  // 10-video test pages that had no trouble at all.
-  const loadObserver = new IntersectionObserver((entries) => {
-    for (const entry of entries) {
-      if (entry.isIntersecting) loadVideo(entry.target);
-    }
-  }, { rootMargin: '200% 0px 200% 0px' });
-
   // Keeps ONLY the active slide actually playing -- every other slide stays
-  // paused, even ones right next door that are already loaded and buffering
-  // (loadObserver above still keeps those warm, just not decoding).
+  // paused, even ones that are already loaded (every slide is, see the
+  // build loop above) but not the current one.
   function updateActivePlayback() {
     document.querySelectorAll('.reel-slide').forEach((slide) => {
       if (slide !== activeSlide) slide.querySelector('video')?.pause();
     });
     if (!activeSlide) return;
-    loadVideo(activeSlide); // safety net for a fast jump past the load zone -- no-ops if already loaded
     const video = activeSlide.querySelector('video');
     if (!video) return; // the trailing "next page" slide has no video of its own
     video.muted = muted;
@@ -325,13 +303,11 @@
   }, { threshold: 0.5 });
 
   document.querySelectorAll('.reel-slide').forEach((slide) => {
-    loadObserver.observe(slide);
     playObserver.observe(slide);
   });
 
   // Belt-and-suspenders fallback for removeLoadingOverlay() (defined up
-  // near activeSlide, called from loadVideo()'s 'playing' listener) --
-  // observing every slide just above already set the first one loading.
+  // near activeSlide, called from loadVideo()'s 'playing' listener).
   if (videos.length > 0) setTimeout(removeLoadingOverlay, 4000);
 
   // Now attach each slide's action bar, all in parallel rather than one at a
@@ -351,7 +327,6 @@
       // media.html — just drop this one slide out of the feed rather than
       // navigating away from the rest of it.
       onDeleted: () => {
-        loadObserver.unobserve(slide);
         playObserver.unobserve(slide);
         slide.querySelector('video')?.pause();
         slide.remove();
