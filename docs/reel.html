@@ -226,7 +226,17 @@
     video.poster = slide.dataset.posterSrc;
     video.loop = true;
     video.playsInline = true;
-    video.muted = true; // updateActivePlayback() below corrects this to the real value immediately -- every path that calls loadVideo() calls that right alongside it
+    // Set to the CURRENT real mute preference, not hardcoded true -- a
+    // lazily-created element that starts muted and then gets scripted to
+    // unmuted right before its first play() (which is what this used to
+    // do, relying on updateActivePlayback() below to "correct" it) is
+    // exactly the kind of muted->unmuted toggle outside a real click that
+    // iOS treats as needing its own fresh gesture, same as a reloaded
+    // resource does. Baking in the right value from the start instead --
+    // same as the test tiers that never lost audio -- means the later
+    // assignment in updateActivePlayback() is just a same-value no-op, not
+    // a toggle, once the user's already unmuted once.
+    video.muted = muted;
     slide.insertBefore(video, slide.firstChild);
     slide.querySelector('.reel-poster').classList.remove('reel-poster-hidden');
     video.addEventListener('playing', () => {
