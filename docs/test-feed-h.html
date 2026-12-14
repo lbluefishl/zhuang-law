@@ -1,0 +1,176 @@
+<title>Feed test H</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<link rel="stylesheet" href="css/style.css">
+
+<!-- Throwaway diagnostic page -- see test-feed-a.html for the full
+     explanation of this set.
+
+     TIER H -- tests whether real infinite scroll (growing the feed by
+     APPENDING a new batch later, never destroying or recreating anything
+     that's already there) is viable now that tier G's fix (create every
+     slide's video up front) is confirmed working on the real page.
+
+     Batch 1 (5 videos) is created eagerly at page load, same as G. Once
+     you scroll to slide 4 of batch 1, a second batch of 5 more videos
+     gets fetched and appended -- also created eagerly, all at once, the
+     same way -- simulating a real "load more as you approach the end"
+     infinite-scroll trigger. Nothing already on the page is ever touched.
+
+     The open question: does the SAME real unmute tap (done somewhere in
+     batch 1) still cover batch 2's videos, which didn't exist yet at the
+     moment you tapped? If the "must already exist at tap time" theory is
+     right, batch 2 should start muted even though you'd already unmuted
+     batch 1 -- tap the badge again on a batch-2 slide to see if THAT
+     re-establishes it (the click handler re-syncs every loaded video's
+     .muted, so it should at least fix it going forward from there). -->
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; }
+  .feed {
+    height: 100vh;
+    overflow-y: scroll;
+    scroll-snap-type: y mandatory;
+  }
+  .slide {
+    position: relative;
+    height: 100vh;
+    scroll-snap-align: start;
+    scroll-snap-stop: always;
+    background: #000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .slide video { max-width: 100%; max-height: 100%; }
+  .poster { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+  .poster-hidden { opacity: 0; }
+  .badge {
+    position: absolute; top: 14px; right: 14px; z-index: 5; width: 36px; height: 36px;
+    border-radius: 50%; background: rgba(0,0,0,.45); color: #fff;
+    display: flex; align-items: center; justify-content: center; font-size: 1.1rem;
+  }
+  .batch-marker {
+    position: absolute; bottom: 14px; left: 14px; z-index: 5; color: #fff;
+    background: rgba(0,0,0,.45); padding: 4px 10px; border-radius: 8px; font-size: 0.8rem;
+  }
+  .hint {
+    position: fixed; top: 0; left: 0; right: 0; z-index: 5; color: #fff;
+    background: rgba(0,0,0,.6); padding: 8px 12px; font-size: 0.85rem; margin: 0;
+  }
+</style>
+<p class="hint">Tier H: unmute early in batch 1, then keep scrolling into
+  batch 2 (appended later, around slide 4) and see if it's still muted.</p>
+<div class="feed" id="feed"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.0/dist/umd/supabase.js"></script>
+<script type="module">
+  import { supabaseClient, R2_PUBLIC_URL } from './js/supabase-client.js';
+  import { requireAuth } from './js/auth-guard.js';
+
+  await requireAuth();
+
+  async function fetchVideos(offset, count) {
+    const { data } = await supabaseClient
+      .from('media')
+      .select('id, r2_key, thumb_key')
+      .eq('media_type', 'video')
+      .eq('is_live_photo_video', false)
+      .range(offset, offset + count - 1);
+    return data;
+  }
+
+  let muted = false;
+  let activeSlide = null;
+  let batch2Loaded = false;
+  const feed = document.getElementById('feed');
+
+  function loadVideo(slide) {
+    if (slide.querySelector('video')) return;
+    const video = document.createElement('video');
+    video.src = slide.dataset.videoSrc;
+    video.poster = slide.dataset.posterSrc;
+    video.loop = true;
+    video.playsInline = true;
+    video.muted = muted;
+    slide.insertBefore(video, slide.firstChild);
+    slide.querySelector('.poster').classList.remove('poster-hidden');
+    video.addEventListener('playing', () => {
+      slide.querySelector('.poster').classList.add('poster-hidden');
+    }, { once: true });
+  }
+
+  function buildSlide(item, batchLabel) {
+    const slide = document.createElement('div');
+    slide.className = 'slide';
+    slide.dataset.videoSrc = `${R2_PUBLIC_URL}/${item.r2_key}`;
+    slide.dataset.posterSrc = `${R2_PUBLIC_URL}/${item.thumb_key}`;
+
+    const poster = document.createElement('img');
+    poster.className = 'poster';
+    poster.src = slide.dataset.posterSrc;
+    slide.appendChild(poster);
+
+    const badge = document.createElement('div');
+    badge.className = 'badge';
+    badge.textContent = muted ? '🔇' : '🔊';
+    slide.addEventListener('click', () => {
+      muted = !muted;
+      document.querySelectorAll('.badge').forEach((b) => { b.textContent = muted ? '🔇' : '🔊'; });
+      document.querySelectorAll('.slide video').forEach((v) => { v.muted = muted; });
+    });
+    slide.appendChild(badge);
+
+    const marker = document.createElement('div');
+    marker.className = 'batch-marker';
+    marker.textContent = batchLabel;
+    slide.appendChild(marker);
+
+    feed.appendChild(slide);
+    loadVideo(slide);
+    return slide;
+  }
+
+  function updateActivePlayback() {
+    document.querySelectorAll('.slide').forEach((slide) => {
+      if (slide !== activeSlide) slide.querySelector('video')?.pause();
+    });
+    if (!activeSlide) return;
+    const video = activeSlide.querySelector('video');
+    if (!video) return;
+    video.muted = muted;
+    video.play().catch((err) => {
+      if (!video.muted && err.name === 'NotAllowedError') {
+        video.muted = true;
+        activeSlide.querySelector('.badge').textContent = '🔇';
+        video.play().catch(() => {});
+      }
+    });
+  }
+
+  const playObserver = new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      if (entry.isIntersecting) activeSlide = entry.target;
+    }
+    updateActivePlayback();
+  }, { threshold: 0.1 });
+
+  const batch1 = await fetchVideos(0, 5);
+  for (const item of batch1) {
+    const slide = buildSlide(item, 'batch 1');
+    playObserver.observe(slide);
+  }
+
+  // Fires once slide 4 of batch 1 nears view -- simulates a real
+  // "approaching the end, load more" infinite-scroll trigger. Appends a
+  // whole new batch, eagerly, all at once -- never touching batch 1.
+  const loadMoreObserver = new IntersectionObserver(async (entries) => {
+    if (batch2Loaded || !entries.some((e) => e.isIntersecting)) return;
+    batch2Loaded = true;
+    const batch2 = await fetchVideos(5, 5);
+    for (const item of batch2) {
+      const slide = buildSlide(item, 'batch 2 (appended later)');
+      playObserver.observe(slide);
+    }
+  }, { rootMargin: '100% 0px 100% 0px' });
+  loadMoreObserver.observe(document.querySelectorAll('.slide')[3]);
+</script>

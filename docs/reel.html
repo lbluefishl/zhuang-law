@@ -288,19 +288,24 @@
   }
 
   // Decides which slide IS the active one -- wired up immediately, not
-  // after the action bars finish loading. threshold 0.5, not something
-  // higher -- adjacent slides are the same height with no gap between them,
-  // so their visible shares always sum to 1: the instant the incoming one
-  // crosses 50%, the outgoing one has necessarily just dropped below it,
-  // and both land in the same callback batch. A higher threshold (this
-  // used to be 0.6) just means waiting for more of the scroll-snap
-  // transition to play out before recognizing the swap at all.
+  // after the action bars finish loading. A low threshold, not 0.5 --
+  // adjacent slides are the same height with no gap between them, so
+  // their visible shares always sum to 1 regardless of which single
+  // threshold value is used, which still guarantees the incoming slide
+  // crossing it and the outgoing slide dropping below it land in the same
+  // callback batch. The point of going low is to swap which video is
+  // "active" (and so start actually playing it) as early into the
+  // scroll-snap transition as possible, closer to when the gesture
+  // starts rather than waiting for it to be halfway settled -- every
+  // slide's video is already a real, loaded element by this point (see
+  // the build loop above), so there's no extra work being front-loaded by
+  // starting sooner, just an earlier decode/play() call.
   const playObserver = new IntersectionObserver((entries) => {
     for (const entry of entries) {
       if (entry.isIntersecting) activeSlide = entry.target;
     }
     updateActivePlayback();
-  }, { threshold: 0.5 });
+  }, { threshold: 0.1 });
 
   document.querySelectorAll('.reel-slide').forEach((slide) => {
     playObserver.observe(slide);
