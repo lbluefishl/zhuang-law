@@ -1,0 +1,131 @@
+<title>Feed test E</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<link rel="stylesheet" href="css/style.css">
+
+<!-- Throwaway diagnostic page -- see test-feed-a.html for the full
+     explanation of this set.
+
+     TIER E -- a genuinely different architecture, not just a smaller
+     version of Stream. Instead of one <video> element per slide (fresh
+     element = fresh "was this play() backed by a gesture" check every
+     time, which is the leading theory for the silence), there's exactly
+     ONE <video> element for the whole page, fixed over the viewport. The
+     "slides" scrolling underneath are just poster images in snap
+     sections; when a new one crosses 50%, the SAME long-lived <video>
+     just gets a new `src` and plays again -- no new element ever gets
+     created. If iOS's unmuted-autoplay gate is keyed to gesture history
+     per ELEMENT rather than per PLAY call, this should dodge the
+     silence entirely, since the one element did get a real tap at the
+     very start. -->
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #000; }
+  .feed {
+    height: 100vh;
+    overflow-y: scroll;
+    scroll-snap-type: y mandatory;
+  }
+  .slide {
+    position: relative;
+    height: 100vh;
+    scroll-snap-align: start;
+    scroll-snap-stop: always;
+  }
+  .slide img {
+    width: 100%; height: 100%; object-fit: contain;
+  }
+  #player {
+    position: fixed; inset: 0; z-index: 2;
+    width: 100%; height: 100%; object-fit: contain;
+    background: #000;
+    pointer-events: none;
+  }
+  #tap-to-start {
+    position: fixed; inset: 0; z-index: 3; border: none; background: rgba(0,0,0,.5);
+    color: #fff; font-size: 1.2rem;
+  }
+  .badge {
+    position: fixed; top: 14px; right: 14px; z-index: 4; width: 36px; height: 36px;
+    border-radius: 50%; background: rgba(0,0,0,.45); color: #fff;
+    display: flex; align-items: center; justify-content: center; font-size: 1.1rem;
+  }
+  .hint {
+    position: fixed; top: 0; left: 0; right: 0; z-index: 5; color: #fff;
+    background: rgba(0,0,0,.6); padding: 8px 12px; font-size: 0.85rem; margin: 0;
+  }
+</style>
+<p class="hint">Tier E: ONE reused video element, snap scroll underneath.
+  Tap to start, then scroll slowly, linger, then move on.</p>
+<button id="tap-to-start">Tap to start</button>
+<video id="player" loop playsinline></video>
+<div class="badge" id="badge">🔊</div>
+<div class="feed" id="feed"></div>
+
+<script type="module">
+  import { supabaseClient, R2_PUBLIC_URL } from './js/supabase-client.js';
+  import { requireAuth } from './js/auth-guard.js';
+
+  await requireAuth();
+
+  const { data: videos } = await supabaseClient
+    .from('media')
+    .select('id, r2_key, thumb_key')
+    .eq('media_type', 'video')
+    .eq('is_live_photo_video', false)
+    .limit(10);
+
+  const feed = document.getElementById('feed');
+  const player = document.getElementById('player');
+  const badge = document.getElementById('badge');
+  const startButton = document.getElementById('tap-to-start');
+  let muted = false;
+  let currentSrc = null;
+
+  for (const item of videos) {
+    const slide = document.createElement('div');
+    slide.className = 'slide';
+    slide.dataset.videoSrc = `${R2_PUBLIC_URL}/${item.r2_key}`;
+    const poster = document.createElement('img');
+    poster.src = `${R2_PUBLIC_URL}/${item.thumb_key}`;
+    slide.appendChild(poster);
+    feed.appendChild(slide);
+  }
+
+  badge.addEventListener('click', () => {
+    muted = !muted;
+    player.muted = muted;
+    badge.textContent = muted ? '🔇' : '🔊';
+  });
+
+  // The one and only play() call that's backed by a real, fresh tap --
+  // this is what the rest of the page is betting keeps the element
+  // "unlocked" for every later src swap, without needing another gesture.
+  startButton.addEventListener('click', () => {
+    player.muted = false;
+    const first = feed.querySelector('.slide');
+    currentSrc = first.dataset.videoSrc;
+    player.src = currentSrc;
+    player.play().catch(() => {});
+    startButton.remove();
+  });
+
+  const observer = new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      const src = entry.target.dataset.videoSrc;
+      if (src === currentSrc) continue;
+      currentSrc = src;
+      player.src = src;
+      player.muted = muted;
+      player.play().catch((err) => {
+        if (!player.muted && err.name === 'NotAllowedError') {
+          player.muted = true;
+          muted = true;
+          badge.textContent = '🔇';
+          player.play().catch(() => {});
+        }
+      });
+    }
+  }, { threshold: 0.5 });
+  document.querySelectorAll('.slide').forEach((slide) => observer.observe(slide));
+</script>

@@ -1,0 +1,105 @@
+<title>Feed test C</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<link rel="stylesheet" href="css/style.css">
+
+<!-- Throwaway diagnostic page -- see test-feed-a.html for the full
+     explanation of this set.
+
+     TIER C -- same as test-feed-b.html (unmuted autoplay-on-scroll, all
+     ten <video> elements in the DOM up front, no recycling) but now with
+     real full-screen CSS scroll-snap, same as Stream's actual reel-feed.
+     Tests whether the snap-scroll's own deceleration/settle animation --
+     not autoplay itself -- is what confuses iOS's "was this play() call
+     backed by a recent-enough gesture" check. -->
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; }
+  .feed {
+    height: 100vh;
+    overflow-y: scroll;
+    scroll-snap-type: y mandatory;
+  }
+  .slide {
+    position: relative;
+    height: 100vh;
+    scroll-snap-align: start;
+    scroll-snap-stop: always;
+    background: #000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .slide video { max-width: 100%; max-height: 100%; }
+  .badge {
+    position: absolute; top: 14px; right: 14px; width: 36px; height: 36px;
+    border-radius: 50%; background: rgba(0,0,0,.45); color: #fff;
+    display: flex; align-items: center; justify-content: center; font-size: 1.1rem;
+  }
+  .hint {
+    position: fixed; top: 0; left: 0; right: 0; z-index: 5; color: #fff;
+    background: rgba(0,0,0,.6); padding: 8px 12px; font-size: 0.85rem; margin: 0;
+  }
+</style>
+<p class="hint">Tier C: autoplay + snap scroll, no recycling. Scroll slowly,
+  linger, then move on.</p>
+<div class="feed" id="feed"></div>
+
+<script type="module">
+  import { supabaseClient, R2_PUBLIC_URL } from './js/supabase-client.js';
+  import { requireAuth } from './js/auth-guard.js';
+
+  await requireAuth();
+
+  const { data: videos } = await supabaseClient
+    .from('media')
+    .select('id, r2_key, thumb_key')
+    .eq('media_type', 'video')
+    .eq('is_live_photo_video', false)
+    .limit(10);
+
+  let muted = false;
+  const feed = document.getElementById('feed');
+  for (const item of videos) {
+    const slide = document.createElement('div');
+    slide.className = 'slide';
+
+    const video = document.createElement('video');
+    video.loop = true;
+    video.playsInline = true;
+    video.muted = muted;
+    video.poster = `${R2_PUBLIC_URL}/${item.thumb_key}`;
+    video.src = `${R2_PUBLIC_URL}/${item.r2_key}`;
+    slide.appendChild(video);
+
+    const badge = document.createElement('div');
+    badge.className = 'badge';
+    badge.textContent = muted ? '🔇' : '🔊';
+    slide.addEventListener('click', () => {
+      muted = !muted;
+      document.querySelectorAll('video').forEach((v) => { v.muted = muted; });
+      document.querySelectorAll('.badge').forEach((b) => { b.textContent = muted ? '🔇' : '🔊'; });
+    });
+    slide.appendChild(badge);
+
+    feed.appendChild(slide);
+  }
+
+  const observer = new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      const video = entry.target.querySelector('video');
+      if (entry.isIntersecting) {
+        video.muted = muted;
+        video.play().catch((err) => {
+          if (!video.muted && err.name === 'NotAllowedError') {
+            video.muted = true;
+            entry.target.querySelector('.badge').textContent = '🔇';
+            video.play().catch(() => {});
+          }
+        });
+      } else {
+        video.pause();
+      }
+    }
+  }, { threshold: 0.6 });
+  document.querySelectorAll('.slide').forEach((slide) => observer.observe(slide));
+</script>

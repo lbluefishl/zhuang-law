@@ -1,0 +1,52 @@
+<title>Feed test A</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<link rel="stylesheet" href="css/style.css">
+
+<!-- Throwaway diagnostic page, not linked from nav -- part of a set
+     (test-feed-a/b/c/d/e.html) built to find which ingredient of Stream's
+     video feed is the one actually causing the post-scroll silent-audio
+     bug on iOS, by testing each ingredient in isolation instead of
+     guessing at the combined page. Delete the whole set once that's
+     found.
+
+     TIER A -- baseline. Plain vertical scroll (no snap), ten real plain
+     <video controls> elements, all in the DOM at once, no autoplay and no
+     custom JS at all beyond fetching the ten URLs. You tap play yourself
+     on each one. This should be the one tier that's simply guaranteed to
+     work -- if even THIS goes silent on its own, the bug isn't anywhere
+     in Stream's playback logic at all. -->
+<main style="max-width: 480px; margin: 0 auto; padding: 16px;">
+  <h1>Feed test A — manual, no snap</h1>
+  <p>Ten real videos, plain scroll. Tap play on each one yourself and let
+     it keep playing/looping while you scroll past others. No autoplay, no
+     custom JS. This is the baseline — it should just work.</p>
+  <div id="list"></div>
+</main>
+
+<script type="module">
+  import { supabaseClient, R2_PUBLIC_URL } from './js/supabase-client.js';
+  import { requireAuth } from './js/auth-guard.js';
+
+  await requireAuth();
+
+  const { data: videos } = await supabaseClient
+    .from('media')
+    .select('id, r2_key, thumb_key')
+    .eq('media_type', 'video')
+    .eq('is_live_photo_video', false)
+    .limit(10);
+
+  const list = document.getElementById('list');
+  for (const item of videos) {
+    const video = document.createElement('video');
+    video.controls = true;
+    video.loop = true;
+    video.playsInline = true;
+    video.style.width = '100%';
+    video.style.marginBottom = '24px';
+    video.poster = `${R2_PUBLIC_URL}/${item.thumb_key}`;
+    video.src = `${R2_PUBLIC_URL}/${item.r2_key}`;
+    list.appendChild(video);
+  }
+</script>

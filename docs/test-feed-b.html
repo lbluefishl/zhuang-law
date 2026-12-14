@@ -1,0 +1,94 @@
+<title>Feed test B</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<link rel="stylesheet" href="css/style.css">
+
+<!-- Throwaway diagnostic page -- see test-feed-a.html for the full
+     explanation of this set.
+
+     TIER B -- adds unmuted autoplay-on-scroll, but keeps everything else
+     as simple as possible: plain scroll (no CSS snap), and all ten real
+     <video> elements exist in the DOM from the start (no lazy
+     create/destroy, no recycling -- that's tier D). An IntersectionObserver
+     just plays whichever video crosses 60% visible and pauses the rest.
+     Tests whether unmuted-autoplay-on-scroll by itself, with nothing else
+     going on, is enough to trigger the silence. -->
+<style>
+  body { margin: 0; }
+  .slide { position: relative; }
+  video { width: 100%; display: block; }
+  .badge {
+    position: absolute; top: 14px; right: 14px; width: 36px; height: 36px;
+    border-radius: 50%; background: rgba(0,0,0,.45); color: #fff;
+    display: flex; align-items: center; justify-content: center; font-size: 1.1rem;
+  }
+</style>
+<main style="max-width: 480px; margin: 0 auto; padding: 16px;">
+  <h1>Feed test B — autoplay, no snap, no recycling</h1>
+  <p>Scroll normally. Each video should start playing with sound as it
+     comes mostly into view, and pause once you scroll past it. Tap a
+     video's badge to mute/unmute. Scroll slowly, linger on one for a
+     while, then move to the next — that's the pattern that's triggered
+     the silence before.</p>
+  <div id="list"></div>
+</main>
+
+<script type="module">
+  import { supabaseClient, R2_PUBLIC_URL } from './js/supabase-client.js';
+  import { requireAuth } from './js/auth-guard.js';
+
+  await requireAuth();
+
+  const { data: videos } = await supabaseClient
+    .from('media')
+    .select('id, r2_key, thumb_key')
+    .eq('media_type', 'video')
+    .eq('is_live_photo_video', false)
+    .limit(10);
+
+  let muted = false;
+  const list = document.getElementById('list');
+  for (const item of videos) {
+    const slide = document.createElement('div');
+    slide.className = 'slide';
+
+    const video = document.createElement('video');
+    video.loop = true;
+    video.playsInline = true;
+    video.muted = muted;
+    video.poster = `${R2_PUBLIC_URL}/${item.thumb_key}`;
+    video.src = `${R2_PUBLIC_URL}/${item.r2_key}`;
+    slide.appendChild(video);
+
+    const badge = document.createElement('div');
+    badge.className = 'badge';
+    badge.textContent = muted ? '🔇' : '🔊';
+    slide.addEventListener('click', () => {
+      muted = !muted;
+      document.querySelectorAll('video').forEach((v) => { v.muted = muted; });
+      document.querySelectorAll('.badge').forEach((b) => { b.textContent = muted ? '🔇' : '🔊'; });
+    });
+    slide.appendChild(badge);
+
+    list.appendChild(slide);
+  }
+
+  const observer = new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      const video = entry.target.querySelector('video');
+      if (entry.isIntersecting) {
+        video.muted = muted;
+        video.play().catch((err) => {
+          if (!video.muted && err.name === 'NotAllowedError') {
+            video.muted = true;
+            entry.target.querySelector('.badge').textContent = '🔇';
+            video.play().catch(() => {});
+          }
+        });
+      } else {
+        video.pause();
+      }
+    }
+  }, { threshold: 0.6 });
+  document.querySelectorAll('.slide').forEach((slide) => observer.observe(slide));
+</script>
