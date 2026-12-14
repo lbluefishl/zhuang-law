@@ -158,14 +158,14 @@
   //
   // No <video> element gets created here at all -- just the two URLs it'll
   // need, stashed on the slide itself. loadVideo() below creates a real
-  // <video> lazily, and unloadVideo() destroys it completely once the
-  // slide scrolls well out of range, rather than just emptying it out (see
-  // loadObserver's comment for why that distinction matters). Giving every
-  // slide in a long reel a real, permanent <video> element up front (the
-  // original approach) made iOS Safari start evicting and re-fetching
-  // earlier ones to make room once there were too many -- which is what
-  // "the first ~10 are fine, then some take 20s or never load" actually
-  // was.
+  // <video> lazily as a slide gets close, and -- unlike an earlier version
+  // of this -- never tears it down again afterward (see loadObserver's
+  // comment for why). Giving every slide a permanent element from the very
+  // start of the page, with no lazy loading at all, once made iOS Safari
+  // evict and re-fetch earlier ones once there were too many loaded at
+  // once; staying lazy here (just not destroying what's already loaded)
+  // keeps that bounded without reintroducing the muting that destroying
+  // caused.
   for (const item of videos) {
     const slide = document.createElement('div');
     slide.className = 'reel-slide';
@@ -235,58 +235,36 @@
     }, { once: true });
   }
 
-  function unloadVideo(slide) {
-    const video = slide.querySelector('video');
-    if (!video) return; // nothing loaded, nothing to release
-    video.pause();
-    video.remove(); // torn down completely, not just emptied -- see loadObserver's comment for why that's the point
-    slide.querySelector('.reel-poster').classList.remove('reel-poster-hidden');
-  }
-
-  // Keeps a bounded window of slides "live" (holding a real, freshly
-  // created <video> element) around wherever the visitor currently is,
-  // instead of every slide in the whole reel at once -- see the comment on
-  // the build loop above for why. rootMargin extends the trigger zone well
-  // past the actual viewport in both directions, so a slide loads before
-  // it's about to be scrolled into view and only unloads once it's
-  // genuinely well out of the way.
+  // Lazily creates each slide's <video> once it's getting close (rootMargin
+  // extends the trigger zone well past the actual viewport), but -- this is
+  // the important part -- never tears one down again afterward. Confirmed
+  // via a set of isolated test pages (test-feed-a..e.html): iOS revokes a
+  // <video> element's unmuted-autoplay trust the moment its media resource
+  // gets reloaded, whether that's a brand new element replacing the old one
+  // or the same element handed a new `src` -- which is exactly what the
+  // previous destroy-and-recreate-on-scroll design did to every slide, over
+  // and over, and why the active video so often came back muted right after
+  // a scroll. Once a <video>'s `src` is set ONCE and never touched again,
+  // the trust holds for the rest of the page's life, no matter how many
+  // times it's paused/played/scrolled past -- confirmed by the two test
+  // tiers that kept every element permanently in the DOM from page load,
+  // neither of which ever lost audio.
   //
-  // unloadVideo() above doesn't just clear the element's `src` the way it
-  // used to -- it removes the <video> element from the DOM entirely, and
-  // loadVideo() creates a brand new one each time a slide comes back into
-  // range. Clearing `src` alone left an empty <video> element sitting in
-  // the DOM for every slide that had ever been visited. Current working
-  // theory (not yet confirmed): iOS Safari's hard cap on concurrently
-  // decoded video counts dormant elements that have ever held media, not
-  // just ones currently holding it -- which would explain why the "every
-  // ~4th video loses audio or pauses" cycle survived several rootMargin
-  // changes (400% -> 200% -> 100% -> 450%) that only ever changed how many
-  // elements were simultaneously *loaded*, never how many had *ever been
-  // created* over the course of a long scroll. Destroying and recreating
-  // the element bounds that count too, instead of just the live-at-once
-  // count.
+  // The original reason recycling existed (iOS stalling on loading too many
+  // concurrently buffered videos over a long scroll) was a real but
+  // DIFFERENT problem than this one -- and pagination (PAGE_SIZE above)
+  // already bounds that: each page only ever has 15 slides' worth of
+  // elements alive at once, which is the same order of magnitude as the
+  // 10-video test pages that had no trouble at all.
   const loadObserver = new IntersectionObserver((entries) => {
     for (const entry of entries) {
       if (entry.isIntersecting) loadVideo(entry.target);
-      else unloadVideo(entry.target);
     }
   }, { rootMargin: '200% 0px 200% 0px' });
 
-  // Keeps ONLY the active slide actually playing -- every other slide
-  // stays paused, even ones right next door that are already loaded and
-  // buffering (loadObserver below still keeps those warm, just not
-  // decoding). This used to pre-play one slide back and one forward too,
-  // purely to avoid play()'s own startup lag showing up as a stutter right
-  // when you scrolled -- but that meant 3 videos genuinely decoding at
-  // once, and tuning how many were merely *loaded* (100% -> 200% -> 450%
-  // rootMargin, then destroying vs. just clearing unloaded elements) never
-  // touched that number. TEMPORARY DIAGNOSTIC: this narrows the *actively
-  // decoding* count down to 1, to test whether that's the real limit
-  // iOS's cap is counting, as opposed to anything about loaded-but-paused
-  // elements. Costs the smooth pre-buffered transition the pre-play trick
-  // existed for -- the newly active video now does have a brief cold
-  // start on every scroll -- which is an accepted, known side effect of
-  // this experiment, not a new bug.
+  // Keeps ONLY the active slide actually playing -- every other slide stays
+  // paused, even ones right next door that are already loaded and buffering
+  // (loadObserver above still keeps those warm, just not decoding).
   function updateActivePlayback() {
     document.querySelectorAll('.reel-slide').forEach((slide) => {
       if (slide !== activeSlide) slide.querySelector('video')?.pause();
