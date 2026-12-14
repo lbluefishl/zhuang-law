@@ -1,0 +1,28 @@
+<title>Audio test</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<link rel="stylesheet" href="css/style.css">
+
+<!-- Throwaway diagnostic page, not linked from nav -- delete once the
+     original-vs-recompressed question below is answered. Deliberately
+     bare native <video controls> with NO custom JS playback logic at
+     all (no IntersectionObserver, no mute/pause handling, nothing from
+     reel.js), to isolate whether the file itself is what goes silent
+     after a while, independent of every bit of Stream's own code. -->
+<main style="max-width: 480px; margin: 0 auto; padding: 16px;">
+  <h1>Audio test</h1>
+  <p>Tap each video's own play button and turn its volume up, then leave
+     the phone alone (don't touch the screen) for a minute or two on each
+     one and see if the sound cuts out while the video keeps playing.</p>
+
+  <h2>Original (pre-compression)</h2>
+  <video controls loop playsinline style="width: 100%;" src="https://pub-0c7dce75c90b4ee49f3096b18877488d.r2.dev/media/6440c681-70f2-4e44-ab6f-23074bee4423.mp4"></video>
+
+  <h2>Recompressed (currently live on Stream)</h2>
+  <video controls loop playsinline style="width: 100%;" src="https://pub-0c7dce75c90b4ee49f3096b18877488d.r2.dev/media/6440c681-70f2-4e44-ab6f-23074bee4423-c2.5.mp4"></video>
+</main>
+
+<script type="module">
+  import { requireAuth } from './js/auth-guard.js';
+  await requireAuth();
+</script>
